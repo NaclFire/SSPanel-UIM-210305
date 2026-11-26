@@ -89,6 +89,9 @@ class AdminController extends UserController
             ->assign('renewCount', $stats['renewCount'])
             ->assign('totalCount', $stats['newCount'] + $stats['renewCount'])
             ->assign('totalPrice', number_format($stats['totalPrice'], 2, '.', ''))
+            ->assign('salesmanBalance', $selectedSalesman != null
+                ? number_format((float)$selectedSalesman->money, 2, '.', '')
+                : '0.00')
             ->assign('newShopStats', $stats['newShopStats'])
             ->assign('renewShopStats', $stats['renewShopStats'])
             ->assign('table_config', $table_config)
@@ -207,6 +210,45 @@ class AdminController extends UserController
         ]);
     }
 
+    public function accountStatsBalance($request, $response, $args)
+    {
+        $salesmanId = (int)$request->getParam('salesman_id');
+        $amount = $request->getParam('amount');
+        if (!is_numeric($amount)) {
+            return $response->withJson(['ret' => 0, 'msg' => '请输入有效的调整金额']);
+        }
+
+        $amount = round((float)$amount, 2);
+        if ($amount == 0) {
+            return $response->withJson(['ret' => 0, 'msg' => '调整金额不能为 0']);
+        }
+
+        $salesman = User::where('id', '=', $salesmanId)
+            ->where('is_salesman', '=', 1)
+            ->first();
+        if ($salesman == null) {
+            return $response->withJson(['ret' => 0, 'msg' => '代理账号不存在']);
+        }
+
+        $newBalance = round((float)$salesman->money + $amount, 2);
+        if ($newBalance < 0) {
+            return $response->withJson(['ret' => 0, 'msg' => '扣减后余额不能为负数']);
+        }
+
+        $salesman->addMoneyLog($amount);
+        $salesman->money = $newBalance;
+        if (!$salesman->save()) {
+            return $response->withJson(['ret' => 0, 'msg' => '余额调整失败']);
+        }
+
+        return $response->withJson([
+            'ret' => 1,
+            'msg' => ($amount > 0 ? '充值' : '扣减') . '成功，当前余额 '
+                . number_format($newBalance, 2, '.', ''),
+            'balance' => number_format($newBalance, 2, '.', ''),
+        ]);
+    }
+
     private function parseAccountStatsRange(array $params): array
     {
         $startDate = isset($params['start_date']) ? trim($params['start_date']) : '';
@@ -283,7 +325,8 @@ class AdminController extends UserController
             $buyer = $buyers->get($bought->userid);
             $shopId = (int)$bought->shopid;
             $price = (float)$bought->price;
-            $result['totalPrice'] += $price;
+            // 消费金额按代理实际支付的价格统计，未记录代理价格的订单（管理员代开/其他）视为 0
+            $result['totalPrice'] += $bought->salesman_price !== null ? (float)$bought->salesman_price : 0;
 
             if ($isNew) {
                 ++$result['newCount'];

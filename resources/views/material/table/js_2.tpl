@@ -7,6 +7,7 @@ processing: true,
 serverSide: true,
 order: [[ 0, 'desc' ]],
 stateSave: true,
+stateDuration: -1,
 columnDefs: [
 {
 targets: [ '_all' ],

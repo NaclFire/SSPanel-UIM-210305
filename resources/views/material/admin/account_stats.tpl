@@ -17,7 +17,7 @@
             <div class="card">
                 <div class="card-main">
                     <div class="card-inner">
-                        <p>选择代理账号，查看其名下用户的新开通与续费情况。</p>
+                        <p>选择代理账号，查看其名下用户的新开通与续费情况，以及代理账户余额。</p>
                         <p>时间范围留空表示全部时间；新开通/续费按用户历史首笔订单判定。</p>
                         <form method="get" action="/admin/account_stats">
                             <div class="row">
@@ -91,8 +91,26 @@
                         <div class="card">
                             <div class="card-main">
                                 <div class="card-inner text-center">
-                                    <p>消费金额</p>
+                                    <p>代理实际支付</p>
                                     <h2>{$totalPrice}</h2>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-main">
+                        <div class="card-inner">
+                            <div class="row">
+                                <div class="col-sm-8">
+                                    <p>代理账户余额</p>
+                                    <h2 id="salesman_balance">{$salesmanBalance}</h2>
+                                    <p class="text-black-hint">正数充值，负数扣减；开启管理员余额变动记录后会写入该代理的充值明细。</p>
+                                </div>
+                                <div class="col-sm-4 text-right" style="padding-top: 24px;">
+                                    <button class="btn btn-brand" type="button" id="balance_adjust_show">充值 / 调整</button>
+                                    <a class="btn btn-flat" href="/admin/user/{$selectedSalesman->id}/code">充值明细</a>
                                 </div>
                             </div>
                         </div>
@@ -173,6 +191,40 @@
                 <div class="table-responsive">
                     {include file='table/table.tpl'}
                 </div>
+
+                <div aria-hidden="true" class="modal modal-va-middle fade" id="balance_modal" role="dialog"
+                     tabindex="-1">
+                    <div class="modal-dialog modal-xs">
+                        <div class="modal-content">
+                            <div class="modal-heading">
+                                <a class="modal-close" data-dismiss="modal">×</a>
+                                <h2 class="modal-title">充值 / 调整余额</h2>
+                            </div>
+                            <div class="modal-inner">
+                                <p>当前余额：<span id="balance_modal_current">{$salesmanBalance}</span></p>
+                                <div class="form-group form-group-label"
+                                     style="display: flex; align-items: center;">
+                                    <label class="floating-label" for="balance_amount">调整金额</label>
+                                    <input class="form-control" id="balance_amount" type="number" step="0.01"
+                                           value="" style="flex: 1 1 auto; width: auto; min-width: 0;">
+                                    <span class="text-black-hint"
+                                          style="margin-left: 10px; white-space: nowrap;">正数充值，负数扣减。</span>
+                                </div>
+                            </div>
+                            <div class="modal-footer">
+                                <p class="text-right">
+                                    <button class="btn btn-flat btn-brand-accent waves-attach waves-effect"
+                                            data-dismiss="modal" type="button">取消
+                                    </button>
+                                    <button class="btn btn-flat btn-brand waves-attach" id="balance_submit"
+                                            type="button">确定
+                                    </button>
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                {include file='dialog.tpl'}
             {/if}
         </section>
     </div>
@@ -185,6 +237,42 @@
     {include file='table/js_1.tpl'}
     window.addEventListener('load', () => {
         {include file='table/js_2.tpl'}
+
+        $$.getElementById('balance_adjust_show').addEventListener('click', () => {
+            $('#balance_modal').modal();
+        });
+
+        $$.getElementById('balance_submit').addEventListener('click', () => {
+            var amount = $$getValue('balance_amount');
+            if (amount === '' || isNaN(amount) || Number(amount) === 0) {
+                $("#result").modal();
+                $$.getElementById('msg').innerHTML = '请输入不为 0 的调整金额';
+                return;
+            }
+            $.ajax({
+                type: 'POST',
+                url: '/admin/account_stats/balance',
+                dataType: 'json',
+                data: {
+                    salesman_id: {$salesmanId},
+                    amount: amount
+                },
+                success: data => {
+                    if (data.ret) {
+                        $('#balance_modal').modal('hide');
+                        $$.getElementById('salesman_balance').innerHTML = data.balance;
+                        $$.getElementById('balance_modal_current').innerHTML = data.balance;
+                        $$.getElementById('balance_amount').value = '';
+                    }
+                    $("#result").modal();
+                    $$.getElementById('msg').innerHTML = data.msg;
+                },
+                error: jqXHR => {
+                    $("#result").modal();
+                    $$.getElementById('msg').innerHTML = `${ldelim}jqXHR{rdelim} 发生了错误。`;
+                }
+            });
+        });
     })
 </script>
 {/if}

@@ -157,6 +157,7 @@ return function (SlimApp $app) {
         $this->get('/', App\Controllers\AdminController::class . ':index');
         $this->get('/account_stats', App\Controllers\AdminController::class . ':accountStats');
         $this->post('/account_stats/ajax', App\Controllers\AdminController::class . ':accountStatsAjax');
+        $this->post('/account_stats/balance', App\Controllers\AdminController::class . ':accountStatsBalance');
 
 
         // Node Mange

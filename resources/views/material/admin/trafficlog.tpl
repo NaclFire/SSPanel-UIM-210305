@@ -93,6 +93,7 @@
             serverSide: true,
             order: [[0, 'desc']],
             stateSave: true,
+            stateDuration: -1,
             // 打开页面时不请求数据，点击搜索后再加载
             deferLoading: 0,
             columnDefs: [

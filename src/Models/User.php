@@ -503,6 +503,18 @@ class User extends Model
         return $query->count();
     }
 
+    public function totalUserCount()
+    {
+        $query = self::query();
+
+        // 代理仅统计自己名下的用户，管理员统计全部
+        if (!$this->isAdmin() && $this->isSalesman() == 1) {
+            $query->where('ref_by', '=', $this->attributes['id']);
+        }
+
+        return $query->count();
+    }
+
     public function disableReason()
     {
         $reason_id = DetectLog::where('user_id', '=', $this->attributes['id'])->orderBy('id', 'DESC')->first();

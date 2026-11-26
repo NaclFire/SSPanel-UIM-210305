@@ -13,6 +13,9 @@
                     <div class="card-main">
                         <div class="card-inner">
                             <p>系统中所有用户的列表。</p>
+                            {if $user->isSalesman() == 1}
+                                <p>当前余额：<font color="#399AF2" size="5">{$user->money}</font> 元</p>
+                            {/if}
                             {if $user->isAdmin()}
                                 <p>
                                 <div class="checkbox switch">
@@ -30,6 +33,9 @@
                                 </div>
                                 </p>
                             {/if}
+                            <p>
+                                总共用户：{$user->totalUserCount()}
+                            </p>
                             <p>
                                 未到期用户：{$user->paidUserCount()}
                             </p>
@@ -389,6 +395,7 @@
         table_1 = $('#table_1').DataTable({
             order: [[1, 'asc']],
             stateSave: true,
+            stateDuration: -1,
             serverSide: true,
             ajax: {
                 url: "/admin/user/ajax",

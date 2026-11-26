@@ -74,6 +74,8 @@
 <script>
     window.addEventListener('load', () => {
         table = $('#table_1').DataTable({
+            stateSave: true,
+            stateDuration: -1,
             "columnDefs": [{
                 targets: ['_all'],
                 className: 'mdl-data-table__cell--non-numeric'

@@ -76,6 +76,7 @@
             processing: true,
             order: [[2, 'desc']],
             stateSave: true,
+            stateDuration: -1,
             columnDefs: [{
                 targets: ['_all'],
                 className: 'mdl-data-table__cell--non-numeric'
