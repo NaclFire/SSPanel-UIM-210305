@@ -3,9 +3,11 @@
 namespace App\Controllers;
 
 use App\Models\{
+    Bought,
+    Coupon,
     Node,
-    User,
-    Coupon
+    Shop,
+    User
 };
 use App\Utils\{
     Tools,
@@ -28,6 +30,303 @@ class AdminController extends UserController
     {
         $sts = new Analytics();
         return $this->view()->assign('sts', $sts)->display('admin/index.tpl');
+    }
+
+    public function accountStats($request, $response, $args)
+    {
+        $queryParams = $request->getQueryParams();
+        $salesmanId = isset($queryParams['salesman_id']) ? (int)$queryParams['salesman_id'] : 0;
+        [$startDate, $endDate, $startTime, $endTime] = $this->parseAccountStatsRange($queryParams);
+
+        $salesmen = User::where('is_salesman', '=', 1)->orderBy('id')->get();
+
+        $selectedSalesman = null;
+        foreach ($salesmen as $salesman) {
+            if ((int)$salesman->id === $salesmanId) {
+                $selectedSalesman = $salesman;
+                break;
+            }
+        }
+
+        $stats = $this->emptyAccountStatsData();
+        $table_config = [];
+
+        if ($selectedSalesman != null) {
+            $stats = $this->buildAccountStatsData($salesmanId, $startTime, $endTime);
+
+            $table_config['total_column'] = [
+                'datetime' => '购买时间',
+                'type' => '类型',
+                'user_id' => '用户ID',
+                'user_name' => '用户名',
+                'email' => '邮箱',
+                'shop_name' => '套餐',
+                'price' => '订单金额',
+                'salesman_price' => '代理支付',
+                'source' => '来源',
+            ];
+            $table_config['default_show_column'] = [
+                'datetime', 'type', 'user_id', 'user_name', 'shop_name', 'price', 'source'
+            ];
+
+            $ajaxParams = ['salesman_id' => $salesmanId];
+            if ($startDate !== '') {
+                $ajaxParams['start_date'] = $startDate;
+            }
+            if ($endDate !== '') {
+                $ajaxParams['end_date'] = $endDate;
+            }
+            $table_config['ajax_url'] = '/admin/account_stats/ajax?' . http_build_query($ajaxParams);
+        }
+
+        return $this->view()
+            ->assign('salesmen', $salesmen)
+            ->assign('salesmanId', $salesmanId)
+            ->assign('startDate', $startDate)
+            ->assign('endDate', $endDate)
+            ->assign('selectedSalesman', $selectedSalesman)
+            ->assign('newCount', $stats['newCount'])
+            ->assign('renewCount', $stats['renewCount'])
+            ->assign('totalCount', $stats['newCount'] + $stats['renewCount'])
+            ->assign('totalPrice', number_format($stats['totalPrice'], 2, '.', ''))
+            ->assign('newShopStats', $stats['newShopStats'])
+            ->assign('renewShopStats', $stats['renewShopStats'])
+            ->assign('table_config', $table_config)
+            ->display('admin/account_stats.tpl');
+    }
+
+    public function accountStatsAjax($request, $response, $args)
+    {
+        $queryParams = $request->getQueryParams();
+        $salesmanId = isset($queryParams['salesman_id']) ? (int)$queryParams['salesman_id'] : 0;
+        [, , $startTime, $endTime] = $this->parseAccountStatsRange($queryParams);
+
+        $details = [];
+        $salesman = User::where('id', '=', $salesmanId)
+            ->where('is_salesman', '=', 1)
+            ->first();
+        if ($salesman != null) {
+            $details = $this->buildAccountStatsData($salesmanId, $startTime, $endTime)['details'];
+        }
+
+        $recordTotal = count($details);
+
+        // 搜索
+        $searchParam = $request->getParam('search');
+        $search = is_array($searchParam) ? ($searchParam['value'] ?? '') : '';
+        if ($search !== '') {
+            $details = array_values(array_filter($details, static function ($row) use ($search) {
+                $haystack = implode(' ', [
+                    $row['type'],
+                    $row['user_id'],
+                    $row['user_name'],
+                    $row['email'],
+                    $row['shop_name'],
+                    $row['price'],
+                    $row['salesman_price'],
+                    $row['source'],
+                    $row['datetime'],
+                ]);
+                return stripos($haystack, $search) !== false;
+            }));
+        }
+        $filteredTotal = count($details);
+
+        // 排序
+        $order = $request->getParam('order');
+        $orderField = 'datetime';
+        $orderDir = 'desc';
+        if (is_array($order) && isset($order[0])) {
+            $orderDir = strtolower($order[0]['dir'] ?? 'desc') === 'asc' ? 'asc' : 'desc';
+            $orderColumn = (int)($order[0]['column'] ?? 0);
+            $columns = $request->getParam('columns');
+            if (is_array($columns) && isset($columns[$orderColumn]['data'])) {
+                $orderField = $columns[$orderColumn]['data'];
+            }
+        }
+
+        usort($details, static function ($a, $b) use ($orderField, $orderDir) {
+            switch ($orderField) {
+                case 'user_id':
+                    $left = $a['user_id'];
+                    $right = $b['user_id'];
+                    break;
+                case 'price':
+                    $left = $a['price_raw'];
+                    $right = $b['price_raw'];
+                    break;
+                case 'salesman_price':
+                    $left = $a['salesman_price_raw'];
+                    $right = $b['salesman_price_raw'];
+                    break;
+                case 'type':
+                    $left = $a['type'];
+                    $right = $b['type'];
+                    break;
+                case 'user_name':
+                    $left = $a['user_name'];
+                    $right = $b['user_name'];
+                    break;
+                case 'email':
+                    $left = $a['email'];
+                    $right = $b['email'];
+                    break;
+                case 'shop_name':
+                    $left = $a['shop_name'];
+                    $right = $b['shop_name'];
+                    break;
+                case 'source':
+                    $left = $a['source'];
+                    $right = $b['source'];
+                    break;
+                case 'datetime':
+                default:
+                    $left = $a['datetime_ts'];
+                    $right = $b['datetime_ts'];
+                    break;
+            }
+
+            $cmp = $left <=> $right;
+            return $orderDir === 'asc' ? $cmp : -$cmp;
+        });
+
+        // 分页
+        $start = max(0, (int)($request->getParam('start') ?? 0));
+        $length = (int)($request->getParam('length') ?? 50);
+        if ($length < 0) {
+            $pageData = array_slice($details, $start);
+        } else {
+            $pageData = array_slice($details, $start, max(1, $length));
+        }
+
+        return $response->withJson([
+            'draw' => (int)($request->getParam('draw') ?? 0),
+            'recordsTotal' => $recordTotal,
+            'recordsFiltered' => $filteredTotal,
+            'data' => $pageData,
+        ]);
+    }
+
+    private function parseAccountStatsRange(array $params): array
+    {
+        $startDate = isset($params['start_date']) ? trim($params['start_date']) : '';
+        $endDate = isset($params['end_date']) ? trim($params['end_date']) : '';
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $startDate)) {
+            $startDate = '';
+        }
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $endDate)) {
+            $endDate = '';
+        }
+        if ($startDate !== '' && $endDate !== '' && $startDate > $endDate) {
+            [$startDate, $endDate] = [$endDate, $startDate];
+        }
+        $startTime = $startDate !== '' ? strtotime($startDate . ' 00:00:00') : null;
+        $endTime = $endDate !== '' ? strtotime($endDate . ' 23:59:59') : null;
+        if ($startTime === false || ($startTime !== null && date('Y-m-d', $startTime) !== $startDate)) {
+            $startDate = '';
+            $startTime = null;
+        }
+        if ($endTime === false || ($endTime !== null && date('Y-m-d', $endTime) !== $endDate)) {
+            $endDate = '';
+            $endTime = null;
+        }
+
+        return [$startDate, $endDate, $startTime, $endTime];
+    }
+
+    private function emptyAccountStatsData(): array
+    {
+        return [
+            'newCount' => 0,
+            'renewCount' => 0,
+            'totalPrice' => 0.0,
+            'newShopStats' => [],
+            'renewShopStats' => [],
+            'details' => [],
+        ];
+    }
+
+    private function buildAccountStatsData(int $salesmanId, ?int $startTime, ?int $endTime): array
+    {
+        $result = $this->emptyAccountStatsData();
+
+        $buyers = User::where('ref_by', '=', $salesmanId)->get()->keyBy('id');
+        $buyerIds = $buyers->keys()->all();
+        if (empty($buyerIds)) {
+            return $result;
+        }
+
+        // 按购买时间升序，便于将每个用户的第一笔订单判定为新开通
+        $boughts = Bought::whereIn('userid', $buyerIds)
+            ->orderBy('datetime', 'asc')
+            ->orderBy('id', 'asc')
+            ->get();
+
+        $shops = Shop::whereIn('id', $boughts->pluck('shopid')->unique()->all())
+            ->get()
+            ->keyBy('id');
+
+        $firstBought = [];
+        foreach ($boughts as $bought) {
+            // 是否首次购买按用户全部历史订单判定，不受时间范围影响
+            $isNew = !isset($firstBought[$bought->userid]);
+            $firstBought[$bought->userid] = true;
+
+            $boughtTime = (int)$bought->datetime;
+            if (($startTime !== null && $boughtTime < $startTime)
+                || ($endTime !== null && $boughtTime > $endTime)) {
+                continue;
+            }
+
+            $shop = $shops->get($bought->shopid);
+            $shopName = $shop != null ? $shop->name : '套餐已删除';
+            $buyer = $buyers->get($bought->userid);
+            $shopId = (int)$bought->shopid;
+            $price = (float)$bought->price;
+            $result['totalPrice'] += $price;
+
+            if ($isNew) {
+                ++$result['newCount'];
+                if (!isset($result['newShopStats'][$shopId])) {
+                    $result['newShopStats'][$shopId] = ['name' => $shopName, 'count' => 0];
+                }
+                ++$result['newShopStats'][$shopId]['count'];
+            } else {
+                ++$result['renewCount'];
+                if (!isset($result['renewShopStats'][$shopId])) {
+                    $result['renewShopStats'][$shopId] = ['name' => $shopName, 'count' => 0];
+                }
+                ++$result['renewShopStats'][$shopId]['count'];
+            }
+
+            $result['details'][] = [
+                'datetime' => date('Y-m-d H:i:s', $boughtTime),
+                'datetime_ts' => $boughtTime,
+                'type' => $isNew ? '新开通' : '续费',
+                'user_id' => (int)$bought->userid,
+                'user_name' => $buyer != null ? $buyer->user_name : '用户已删除',
+                'email' => $buyer != null ? $buyer->email : '',
+                'shop_name' => $shopName,
+                'price' => number_format($price, 2, '.', ''),
+                'price_raw' => $price,
+                'salesman_price' => $bought->salesman_price === null
+                    ? '-'
+                    : number_format((float)$bought->salesman_price, 2, '.', ''),
+                'salesman_price_raw' => $bought->salesman_price === null ? -1 : (float)$bought->salesman_price,
+                'source' => $bought->salesman_price === null ? '管理员代开/其他' : '代理支付',
+            ];
+        }
+
+        $result['newShopStats'] = array_values($result['newShopStats']);
+        $result['renewShopStats'] = array_values($result['renewShopStats']);
+        usort($result['newShopStats'], static function ($a, $b) {
+            return strcmp($a['name'], $b['name']);
+        });
+        usort($result['renewShopStats'], static function ($a, $b) {
+            return strcmp($a['name'], $b['name']);
+        });
+
+        return $result;
     }
 
     public function node($request, $response, $args)
@@ -232,36 +531,89 @@ class AdminController extends UserController
         $capsule = new Capsule();
         $capsule->addConnection(Config::getDbConfig(), 'default');
         $db = $capsule->getConnection('default');
-        $baseQuery = $db->table('user_traffic_log as log')
+
+        $isAdmin = $this->user->isAdmin();
+        $searchUser = trim((string) $request->getParam('user', ''));
+        $searchNode = trim((string) $request->getParam('node', ''));
+        $startTime = trim((string) $request->getParam('startTime', ''));
+        $startTimestamp = $startTime !== '' ? strtotime($startTime) : false;
+        $endTime = trim((string) $request->getParam('endTime', ''));
+        $endTimestamp = $endTime !== '' ? strtotime($endTime) : false;
+        if ($endTimestamp !== false && preg_match('/^\d{4}-\d{2}-\d{2}$/', $endTime)) {
+            // 仅选择日期时包含当天整天
+            $endTimestamp = strtotime($endTime . ' 23:59:59');
+        }
+
+        // 节点名过滤先在 ss_node（小表）里解析成节点 ID。
+        // 否则 user_traffic_log（每分钟日志，数据量极大）要和 ss_node 做 join，
+        // 再对 node.name 做无法走索引的 LIKE '%...%'，会退化成全表扫描而超时。
+        $nodeIds = null;
+        if ($searchNode !== '') {
+            $nodeIds = [];
+            $nodeRows = $db->table('ss_node')
+                ->select('id')
+                ->where('name', 'like', '%' . $searchNode . '%')
+                ->get();
+            foreach ($nodeRows as $nodeRow) {
+                $nodeIds[] = (int) $nodeRow->id;
+            }
+            if (empty($nodeIds)) {
+                // 没有匹配的节点，结果必然为空，直接返回，避免扫描分钟日志表。
+                $body = $response->getBody();
+                $body->write(json_encode([
+                    'draw' => $draw,
+                    'recordsTotal' => 0,
+                    'recordsFiltered' => 0,
+                    'data' => [],
+                ]));
+                return;
+            }
+        }
+
+        // 分钟日志表数据量很大：计数只查日志表，并且只统计一次。
+        // 原来会对 log + user + ss_node 关联后统计两次，大表上非常慢。
+        $countQuery = $db->table('user_traffic_log as log')
+            ->where('log.type', '=', 0);
+        if (!$isAdmin) {
+            $countQuery->join('user', 'log.user_id', '=', 'user.id')
+                ->where('user.ref_by', '=', (int) $this->user->id);
+        }
+        if ($nodeIds !== null) {
+            // 用 node_id 等值过滤，可命中 (type, node_id, id) 索引，无需 join ss_node。
+            $countQuery->whereIn('log.node_id', $nodeIds);
+        }
+        if ($searchUser !== '') {
+            $countQuery->where('log.user_id', '=', ctype_digit($searchUser) ? (int) $searchUser : -1);
+        }
+        if ($startTimestamp !== false) {
+            $countQuery->where('log.log_time', '>=', $startTimestamp);
+        }
+        if ($endTimestamp !== false) {
+            $countQuery->where('log.log_time', '<=', $endTimestamp);
+        }
+        // 页面关闭了 DataTables 自带的过滤，recordsTotal 与 recordsFiltered 使用同一个统计值
+        $recordsTotal = (int) $countQuery->count();
+        $recordsFiltered = $recordsTotal;
+
+        $filteredQuery = $db->table('user_traffic_log as log')
             ->join('user', 'log.user_id', '=', 'user.id')
             ->join('ss_node as node', 'log.node_id', '=', 'node.id')
             ->where('log.type', '=', 0);
-
-        if (!$this->user->isAdmin()) {
-            $baseQuery->where('user.ref_by', '=', (int) $this->user->id);
+        if (!$isAdmin) {
+            $filteredQuery->where('user.ref_by', '=', (int) $this->user->id);
         }
-
-        $recordsTotal = (clone $baseQuery)->count();
-        $filteredQuery = clone $baseQuery;
-        $searchUser = trim((string) $request->getParam('user', ''));
         if ($searchUser !== '') {
             $filteredQuery->where('log.user_id', '=', ctype_digit($searchUser) ? (int) $searchUser : -1);
         }
-        $searchNode = trim((string) $request->getParam('node', ''));
-        if ($searchNode !== '') {
-            $filteredQuery->where('node.name', 'like', '%' . $searchNode . '%');
+        if ($nodeIds !== null) {
+            $filteredQuery->whereIn('log.node_id', $nodeIds);
         }
-        $startTime = trim((string) $request->getParam('startTime', ''));
-        if ($startTime !== '' && strtotime($startTime) !== false) {
-            $filteredQuery->where('log.log_time', '>=', strtotime($startTime));
+        if ($startTimestamp !== false) {
+            $filteredQuery->where('log.log_time', '>=', $startTimestamp);
         }
-        $endTime = trim((string) $request->getParam('endTime', ''));
-        if ($endTime !== '' && strtotime($endTime) !== false) {
-            $filteredQuery->where('log.log_time', '<=', strtotime($endTime));
+        if ($endTimestamp !== false) {
+            $filteredQuery->where('log.log_time', '<=', $endTimestamp);
         }
-
-        $recordsFiltered = $searchUser === '' && $searchNode === '' && $startTime === '' && $endTime === ''
-            ? $recordsTotal : (clone $filteredQuery)->count();
         $columns = ['log.id', 'log.user_id', 'user.user_name', 'node.name', 'log.traffic', 'log.log_time'];
         $orders = (array) $request->getParam('order', []);
         $order = isset($orders[0]) && is_array($orders[0]) ? $orders[0] : [];
@@ -320,18 +672,43 @@ class AdminController extends UserController
         $columns = [
             'log.id', 'log.user_id', 'user.user_name', 'log.traffic', 'log.log_time'
         ];
+        $filteredQuery = clone $baseQuery;
+        $hasFilter = false;
+
+        $searchUser = trim((string) $request->getParam('user', ''));
+        if ($searchUser !== '') {
+            $filteredQuery->where('log.user_id', '=', ctype_digit($searchUser) ? (int) $searchUser : -1);
+            $hasFilter = true;
+        }
+
         $searchParam = $request->getParam('search', []);
         $search = trim((string) (is_array($searchParam) ? ($searchParam['value'] ?? '') : ''));
-        $filteredQuery = clone $baseQuery;
         if ($search !== '') {
             $filteredQuery->where(function ($query) use ($columns, $search) {
                 foreach ($columns as $column) {
                     $query->orWhere($column, 'like', '%' . $search . '%');
                 }
             });
+            $hasFilter = true;
         }
 
-        $recordsFiltered = $search === '' ? $recordsTotal : (clone $filteredQuery)->count();
+        $startTime = trim((string) $request->getParam('startTime', ''));
+        $startTimestamp = $startTime !== '' ? strtotime($startTime) : false;
+        if ($startTimestamp !== false) {
+            $filteredQuery->where('log.log_time', '>=', $startTimestamp);
+            $hasFilter = true;
+        }
+        $endTime = trim((string) $request->getParam('endTime', ''));
+        $endTimestamp = $endTime !== '' ? strtotime($endTime) : false;
+        if ($endTimestamp !== false) {
+            // 仅选择日期时包含当天整天
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $endTime)) {
+                $endTimestamp = strtotime($endTime . ' 23:59:59');
+            }
+            $filteredQuery->where('log.log_time', '<=', $endTimestamp);
+            $hasFilter = true;
+        }
+        $recordsFiltered = $hasFilter ? (clone $filteredQuery)->count() : $recordsTotal;
         $orders = (array) $request->getParam('order', []);
         $order = isset($orders[0]) ? $orders[0] : [];
         $orderIndex = isset($order['column']) ? (int) $order['column'] : 0;

@@ -574,7 +574,8 @@ CREATE TABLE `user_traffic_log` (
   PRIMARY KEY (`id`),
   KEY `idx_traffic_type_id` (`type`,`id`),
   KEY `idx_traffic_type_log_time` (`type`,`log_time`),
-  KEY `idx_traffic_user_type_id` (`user_id`,`type`,`id`)
+  KEY `idx_traffic_user_type_id` (`user_id`,`type`,`id`),
+  KEY `idx_traffic_type_node_id` (`type`,`node_id`,`id`)
 ) ENGINE=InnoDB AUTO_INCREMENT=1352077731 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 SET FOREIGN_KEY_CHECKS = 1;

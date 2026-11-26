@@ -1,6 +1,12 @@
 {include file='admin/main.tpl'}
 
 <main class="content">
+    <style>
+        #search_start_time,
+        #search_end_time {
+            padding-right: 14px;
+        }
+    </style>
     <div class="content-header ui-content-header">
         <div class="container">
             <h1 class="content-heading">每日流量使用记录</h1>
@@ -13,6 +19,30 @@
                     <div class="card-main">
                         <div class="card-inner">
                             <p>部分节点不支持流量记录，记录保存7天。</p>
+                            <div class="row collapse in" id="search_group">
+                                <div class="col-sm-4">
+                                    <div class="form-group form-group-label">
+                                        <label class="floating-label" for="search_by_user">用户ID</label>
+                                        <input class="form-control maxwidth-edit" id="search_by_user" type="text">
+                                    </div>
+                                </div>
+                                <div class="col-sm-4">
+                                    <div class="form-group form-group-label control-highlight-custom">
+                                        <label class="floating-label" for="search_start_time">开始日期</label>
+                                        <input class="form-control maxwidth-edit" id="search_start_time" type="date">
+                                    </div>
+                                </div>
+                                <div class="col-sm-4">
+                                    <div class="form-group form-group-label control-highlight-custom">
+                                        <label class="floating-label" for="search_end_time">结束日期</label>
+                                        <input class="form-control maxwidth-edit" id="search_end_time" type="date">
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="text-right">
+                                <span class="text-muted">点击「搜索」后加载数据</span>
+                                <a class="btn btn-brand form" id="search">搜索</a>
+                            </div>
                             <p>显示表项:
                                 {include file='table/checkbox.tpl'}
                             </p>
@@ -32,16 +62,39 @@
 
 <script>
     {include file='table/js_1.tpl'}
+    let table_1
+    $('#search').on('click', function () {
+        if (!table_1) {
+            return
+        }
+        // 先清空当前列表，再按最新条件重新查询
+        table_1.clear()
+        if (table_1.page.info().page > 0) {
+            table_1.page(0)
+        } else {
+            table_1.draw()
+        }
+    })
+
     window.addEventListener('load', () => {
         table_1 = $('#table_1').DataTable({
             ajax: {
                 url: '{$table_config['ajax_url']}',
-                type: "POST"
+                type: "POST",
+                timeout: 60000,
+                data: function (d) {
+                    d.user = $$getValue('search_by_user')
+                    d.startTime = $$getValue('search_start_time')
+                    d.endTime = $$getValue('search_end_time')
+                }
             },
+            bFilter: false,
             processing: true,
             serverSide: true,
             order: [[0, 'desc']],
             stateSave: true,
+            // 打开页面时不请求数据，点击搜索后再加载
+            deferLoading: 0,
             columnDefs: [
                 {
                     targets: [3],

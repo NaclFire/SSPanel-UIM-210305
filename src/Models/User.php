@@ -493,7 +493,14 @@ class User extends Model
 
     public function paidUserCount()
     {
-        return self::where('class', '!=', '0')->count();
+        $query = self::where('class', '!=', '0');
+
+        // 代理仅统计自己名下的未到期用户，管理员仍统计全部
+        if (!$this->isAdmin() && $this->isSalesman() == 1) {
+            $query->where('ref_by', '=', $this->attributes['id']);
+        }
+
+        return $query->count();
     }
 
     public function disableReason()
