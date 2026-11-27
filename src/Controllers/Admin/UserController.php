@@ -279,6 +279,11 @@ class UserController extends AdminController
         }
         $bought->save();
 
+        // 同时是管理员和代理的账号为其他账号续费时，将该账号归属到当前代理名下
+        if ($this->user->isSalesmanAdmin() && (int)$user->id !== (int)$this->user->id) {
+            $user->ref_by = $this->user->id;
+        }
+
         $shop->buy($user);
         if (!$isAdmin) {
             $this->user->money = $salesmanMoney - $shop->price * $discountRate;
@@ -564,7 +569,9 @@ class UserController extends AdminController
 
         if ($isAdmin) {
             if ($onlyAdmin && $onlySalesman) {
-                $query = User::where('is_admin', '=', 1)->orWhere('is_salesman', '=', 1);
+                $query = User::where(function ($subQuery) {
+                    $subQuery->where('is_admin', '=', 1)->orWhere('is_salesman', '=', 1);
+                });
             } else if ($onlyAdmin) {
                 $query = User::where('is_admin', '=', 1);
             } else if ($onlySalesman) {
@@ -573,9 +580,8 @@ class UserController extends AdminController
                 $query = User::query();
             }
         } else {
-            $salesmanId = $this->user->id;
-            // 基础查询限定为 ref_by = $salesmanId
-            $query = User::where('ref_by', '=', $salesmanId);
+            // 双身份代理可查看所有用户，但排除仅管理员账号；普通代理仅能查看自己名下的用户
+            $query = $this->user->visibleUsers();
         }
 
         if ($search) {

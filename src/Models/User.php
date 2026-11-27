@@ -55,11 +55,47 @@ class User extends Model
 
     public function isAdmin()
     {
+        // 同时拥有代理身份时，按代理处理，不再拥有管理员权限
+        if ($this->isSalesman() == 1) {
+            return false;
+        }
         return $this->attributes['is_admin'];
     }
+
     public function isSalesman()
     {
         return $this->attributes['is_salesman'];
+    }
+
+    /**
+     * 是否同时拥有管理员与代理身份
+     */
+    public function isSalesmanAdmin()
+    {
+        return $this->isSalesman() == 1 && $this->attributes['is_admin'] == 1;
+    }
+
+    /**
+     * 当前账号可以查看的用户查询
+     *
+     * 管理员可以查看所有用户；
+     * 同时是管理员和代理的账号可以查看所有用户，但不能查看仅管理员账号；
+     * 代理只能查看自己名下的用户。
+     */
+    public function visibleUsers()
+    {
+        $query = self::query();
+
+        if ($this->isSalesmanAdmin()) {
+            $query->where(function ($subQuery) {
+                $subQuery->where('is_admin', '!=', 1)
+                    ->orWhere('is_salesman', '=', 1);
+            });
+        } elseif ($this->isSalesman() == 1) {
+            $query->where('ref_by', '=', $this->attributes['id']);
+        }
+
+        return $query;
     }
     public function lastSsTime()
     {
@@ -493,26 +529,12 @@ class User extends Model
 
     public function paidUserCount()
     {
-        $query = self::where('class', '!=', '0');
-
-        // 代理仅统计自己名下的未到期用户，管理员仍统计全部
-        if (!$this->isAdmin() && $this->isSalesman() == 1) {
-            $query->where('ref_by', '=', $this->attributes['id']);
-        }
-
-        return $query->count();
+        return $this->visibleUsers()->where('class', '!=', '0')->count();
     }
 
     public function totalUserCount()
     {
-        $query = self::query();
-
-        // 代理仅统计自己名下的用户，管理员统计全部
-        if (!$this->isAdmin() && $this->isSalesman() == 1) {
-            $query->where('ref_by', '=', $this->attributes['id']);
-        }
-
-        return $query->count();
+        return $this->visibleUsers()->count();
     }
 
     public function disableReason()

@@ -58,7 +58,7 @@
             <nav>
                 <ul>
                     <li><a href="#1">简介</a></li>
-                    {if $user->is_admin}
+                    {if $user->isAdmin()}
                         <li><a href="/admin">管理后台</a></li>
                     {/if}
                     <li><a href="/user">用户中心</a></li>
