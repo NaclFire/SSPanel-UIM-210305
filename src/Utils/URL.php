@@ -8,10 +8,7 @@ use App\Models\{
     Relay
 };
 use App\Services\Config;
-use App\Controllers\{
-    LinkController,
-    ConfController
-};
+use App\Controllers\ConfController;
 
 class URL
 {
@@ -199,9 +196,10 @@ class URL
     public static function getNew_AllItems(User $user, array $Rule): array
     {
         $is_ss = [0];
+        $is_mu = (isset($Rule['is_mu']) ? $Rule['is_mu'] : (int)($_ENV['mergeSub'] ?? true));
         $emoji = (isset($Rule['emoji']) ? $Rule['emoji'] : false);
 
-        switch ($Rule['type']) {
+        switch ($Rule['type'] ?? 'all') {
             case 'ss':
                 $sort = [0, 10, 13];
                 $is_ss = [1];
@@ -210,14 +208,14 @@ class URL
                 $sort = [0, 10];
                 break;
             case 'vmess':
-                $sort = [11, 12];
+                $sort = [0, 11, 12];
                 break;
             case 'trojan':
                 $sort = [14];
                 break;
             default:
                 $Rule['type'] = 'all';
-                $sort = [0, 10, 11, 12, 13, 14];
+                $sort = [0, 1, 2, 10, 11, 12, 13, 14];
                 $is_ss = [0, 1];
                 break;
         }
@@ -227,9 +225,12 @@ class URL
 
         // 单端口 sort = 9
         $mu_nodes = [];
-        if (in_array($Rule['type'], ['all', 'ss', 'ssr'])) {
+        if ($is_mu != 0 && in_array($Rule['type'], ['all', 'ss', 'ssr'])) {
             $mu_node_query = Node::query();
             $mu_node_query->where('sort', 9)->where('type', '1');
+            if ($is_mu != 1) {
+                $mu_node_query->where('server', $is_mu);
+            }
             if (!$user->is_admin) {
                 $group = ($user->node_group != 0 ? [0, $user->node_group] : [0]);
                 $mu_node_query->where('node_class', '<=', $user->class)
@@ -237,6 +238,9 @@ class URL
             }
             $mu_nodes = $mu_node_query->get();
         }
+
+        // 获取适用于用户的中转规则
+        $relay_rules = $user->getRelays();
 
         $return_array = [];
         foreach ($nodes as $node) {
@@ -259,11 +263,13 @@ class URL
             }
             // 筛选 End
 
-            // 其他类型单端口节点
-            if (in_array($node->sort, [11, 12, 13, 14])) {
+            // 其他类型节点
+            if (in_array($node->sort, [1, 2, 11, 12, 13, 14])) {
                 $node_class = [
+                    1 => 'getAnyTLSItem',           // AnyTLS
+                    2 => 'getTUICItem',             // TUIC
                     11 => 'getV2RayItem',           // V2Ray
-                    12 => 'getV2RayItem',           // V2Ray
+                    12 => 'getVlessItem',           // VLESS
                     13 => 'getV2RayPluginItem',     // Rico SS (V2RayPlugin && obfs)
                     14 => 'getTrojanItem',          // Trojan
                 ];
@@ -272,8 +278,59 @@ class URL
                 if ($item != null) {
                     $return_array[] = $item;
                 }
+                continue;
             }
-            // 其他类型单端口节点 End
+            // 其他类型节点 End
+
+            // SS 节点
+            if (in_array($node->sort, [0, 10])) {
+                // 节点非只启用单端口 && 只获取普通端口
+                if ($node->mu_only != 1 && ($is_mu == 0 || ($is_mu != 0 && ($_ENV['mergeSub'] ?? true) === true))) {
+                    foreach ($is_ss as $ss) {
+                        if ($node->sort == 10) {
+                            // SS 中转
+                            $relay_rule_id = 0;
+                            $relay_rule = Tools::pick_out_relay_rule($node->id, $user->port, $relay_rules);
+                            if ($relay_rule != null && $relay_rule->dist_node() != null) {
+                                $relay_rule_id = $relay_rule->id;
+                            }
+                            $item = $node->getItem($user, 0, $relay_rule_id, $ss, $emoji);
+                        } else {
+                            // SS 非中转
+                            $item = $node->getItem($user, 0, 0, $ss, $emoji);
+                        }
+                        if ($item != null) {
+                            $return_array[] = $item;
+                        }
+                    }
+                }
+                // 获取 SS 普通端口 End
+
+                // 非只启用普通端口 && 获取单端口
+                if ($node->mu_only != -1 && $is_mu != 0) {
+                    foreach ($is_ss as $ss) {
+                        foreach ($mu_nodes as $mu_node) {
+                            if ($node->sort == 10) {
+                                // SS 中转
+                                $relay_rule_id = 0;
+                                $relay_rule = Tools::pick_out_relay_rule($node->id, $mu_node->server, $relay_rules);
+                                if ($relay_rule != null && $relay_rule->dist_node() != null) {
+                                    $relay_rule_id = $relay_rule->id;
+                                }
+                                $item = $node->getItem($user, $mu_node->server, $relay_rule_id, $ss, $emoji);
+                            } else {
+                                // SS 非中转
+                                $item = $node->getItem($user, $mu_node->server, 0, $ss, $emoji);
+                            }
+                            if ($item != null) {
+                                $return_array[] = $item;
+                            }
+                        }
+                    }
+                }
+                // 获取 SS 单端口 End
+            }
+            // SS 节点 End
         }
 
         return $return_array;
@@ -308,9 +365,13 @@ class URL
         foreach ($items as $item) {
             $out = [];
             if ($item['type'] == 'vmess' || $item['type'] == 'vless') {
-                $out = LinkController::getListItem($item, 'v2rayn');
+                $out = Subcribe::getListItem($item, 'v2rayn');
             } else if ($item['type'] == 'ss') {
-                $out = LinkController::getListItem($item, 'ss');
+                $out = Subcribe::getListItem($item, 'ss');
+            } else if ($item['type'] == 'tuic') {
+                $out = Subcribe::getListItem($item, 'tuic');
+            } else if ($item['type'] == 'anytls') {
+                $out = Subcribe::getListItem($item, 'anytls');
             }
             if ($out !== null) {
                 $return_url .= $out . PHP_EOL;
@@ -333,11 +394,13 @@ class URL
         $emoji = ($Rule['emoji'] ?? false);
         $return_array = [];
         foreach ($nodes as $node) {
-            if (in_array($node->sort, [0, 11, 12])) {
+            if (in_array($node->sort, [0, 1, 2, 11, 12])) {
                 $node_class = [
                     0 => 'getSSItem',               // SS
+                    1 => 'getAnyTLSItem',           // AnyTLS
+                    2 => 'getTUICItem',             // TUIC
                     11 => 'getV2RayItem',           // V2Ray
-                    12 => 'getVlessItem',           // V2Ray
+                    12 => 'getVlessItem',           // VLESS
                 ];
                 $class = $node_class[$node->sort];
                 $item = $node->$class($user, 0, 0, 0, $emoji);

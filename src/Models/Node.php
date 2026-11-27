@@ -308,21 +308,115 @@ class Node extends Model
 
     public function getSSItem(User $user, int $mu_port = 0, int $relay_rule_id = 0, int $is_ss = 0, bool $emoji = false): array
     {
-        $node_server = self::getServerAndPort()['server'];
+        $serverAndPort = $this->getSSServerAndPort();
         $methodKeyLengthMap = [
             '2022-blake3-aes-128-gcm' => 16,
             '2022-blake3-aes-256-gcm' => 32,
+            '2022-blake3-chacha20-poly1305' => 32,
         ];
         $keyLength = $methodKeyLengthMap[$this->method] ?? null;
-        $userPasswd = self::getServerKey($user->reg_date, $keyLength);
+        // 获取连接密码字段，用 ‘:’ 分割
+        $passwdArray = explode(':', $user->passwd);
+        if ($keyLength === 16) {
+            $userPasswd = $passwdArray[0] ?? '';
+        } else {
+            $userPasswd = $passwdArray[1] ?? ($passwdArray[0] ?? '');
+        }
 
         $return_array['type'] = 'ss';
-        $return_array['address'] = $node_server;
-        $return_array['port'] = self::getServerAndPort()['port'];
+        $return_array['address'] = $serverAndPort['server'];
+        $return_array['port'] = $serverAndPort['port'];
         $return_array['method'] = $this->method;
         $return_array['remark'] = ($emoji ? Tools::addEmoji($this->name) : $this->name);
-        $return_array['passwd'] = $keyLength ? self::getServerKey($this->create_at, $keyLength) . ':' . $userPasswd : null;
+        $return_array['obfs'] = $this->custom_obfs ?? '';
+        $return_array['passwd'] = $keyLength ? $this->getServerKey($this->create_at, $keyLength) . ':' . $userPasswd : $user->passwd;
         return $return_array;
+    }
+
+    /**
+     * 获取 TUIC 节点
+     *
+     * @param User $user
+     * @param int $mu_port
+     * @param int $relay_rule_id
+     * @param int $is_ss
+     * @param bool $emoji
+     */
+    public function getTUICItem(User $user, int $mu_port = 0, int $relay_rule_id = 0, int $is_ss = 0, bool $emoji = false): array
+    {
+        $explode = explode(';', $this->server);
+        $return_array['type'] = 'tuic';
+        $return_array = $this->getReturn_array($explode, $return_array, $user, $emoji);
+        $passwdArray = explode(':', $user->passwd);
+        if ($this->method === '2022-blake3-aes-128-gcm') {
+            $password = $passwdArray[0] ?? '';
+        } else {
+            $password = $passwdArray[1] ?? ($passwdArray[0] ?? '');
+        }
+        $return_array['password'] = $password;
+        $return_array['congestion-controller'] = 'bbr';
+        $return_array['udp-relay-mode'] = 'quic';
+        $return_array['skip-cert-verify'] = 'false';
+        return $return_array;
+    }
+
+    /**
+     * 获取 AnyTLS 节点
+     *
+     * @param User $user
+     * @param int $mu_port
+     * @param int $relay_rule_id
+     * @param int $is_ss
+     * @param bool $emoji
+     */
+    public function getAnyTLSItem(User $user, int $mu_port = 0, int $relay_rule_id = 0, int $is_ss = 0, bool $emoji = false): array
+    {
+        $return_array['type'] = 'anytls';
+        $explode = explode(';', $this->server);
+        return $this->getReturn_array($explode, $return_array, $user, $emoji);
+    }
+
+    /**
+     * 解析节点地址与端口（支持中转）
+     *
+     * @param array $explode
+     * @param array $return_array
+     * @param User $user
+     * @param bool $emoji
+     * @return array
+     */
+    public function getReturn_array($explode, array $return_array, User $user, bool $emoji = false): array
+    {
+        $item = (isset($explode[2]) ? URL::parse_args($explode[2]) : []);
+        if (isset($item['server'])) {
+            // 节点开启中转，返回中转的地址和端口
+            $return_array['server'] = $item['server'];
+            $return_array['port'] = (int)$item['outside_port'];
+        } else {
+            $return_array['server'] = $explode[0];
+            $return_array['port'] = (int)($explode[1] ?? 0);
+        }
+        $return_array['name'] = ($emoji ? Tools::addEmoji($this->name) : $this->name);
+        $return_array['uuid'] = $user->uuid;
+        return $return_array;
+    }
+
+    /**
+     * 获取 SS 节点入口地址与端口
+     */
+    public function getSSServerAndPort(): array
+    {
+        $explode = explode(';', $this->server);
+        if (isset($explode[2])) {
+            // 如果存在 server=xxx|outside_port=12123，说明开启了中转，返回中转的域名和端口
+            $item = URL::parse_args($explode[2]);
+            $serverInfo['server'] = $item['server'];
+            $serverInfo['port'] = (int)$item['outside_port'];
+        } else {
+            $serverInfo['server'] = $explode[0];
+            $serverInfo['port'] = (int)($explode[1] ?? 0);
+        }
+        return $serverInfo;
     }
 
     /**
@@ -431,7 +525,7 @@ class Node extends Model
         $server = '';
         $explode = explode(';', $this->server);
         if (in_array($this->sort, [0, 10]) && isset($explode[1]) && stripos($explode[1], 'server=') !== false) {
-            $server = Tools::parse_args($explode[1])['server'];
+            $server = URL::parse_args($explode[1])['server'];
         }
         $serverInfo['server'] = $server != '' ? $server : ($explode[0] ?? '');
         $serverInfo['port'] = $explode[1] ?? '';

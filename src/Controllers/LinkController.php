@@ -9,13 +9,9 @@ use App\Models\{
     User,
     UserSubscribeLog
 };
-use App\Utils\{Subcribe, URL, Tools, AppURI, ConfRender};
+use App\Utils\{Subcribe, Tools};
 use voku\helper\AntiXSS;
 use Psr\Http\Message\ResponseInterface;
-use Slim\Http\{
-    Request,
-    Response
-};
 
 /**
  *  LinkController
@@ -70,7 +66,6 @@ class LinkController extends BaseController
      */
     public static function GetContent($request, $response, $args)
     {
-//        echo '订阅开始';
         if (!$_ENV['Subscribe']) {
             return null;
         }
@@ -89,39 +84,56 @@ class LinkController extends BaseController
 
         $opts = $request->getQueryParams();
 
+        // 筛选节点的类型
+        $Rule['type'] = ($opts['type'] ?? 'all');
+
+        // 合并订阅以及单端口
+        $Rule['is_mu'] = (int)($opts['mu'] ?? ($_ENV['mergeSub'] ?? true));
+
         // Emoji
         $Rule['emoji'] = $_ENV['add_emoji_to_node_name'];
+        if (isset($opts['emoji'])) {
+            $Rule['emoji'] = (bool)$opts['emoji'];
+        }
 
         // 显示流量以及到期时间等
         $Rule['extend'] = $_ENV['enable_sub_extend'];
+        if (isset($opts['extend'])) {
+            $Rule['extend'] = (bool)$opts['extend'];
+        }
+
+        // 当前访问 URL
+        $uri = $request->getUri();
+        $Rule['URL'] = $_ENV['baseUrl'] . $uri->getPath()
+            . ($uri->getQuery() !== '' ? '?' . $uri->getQuery() : '');
 
         // 订阅类型
         $subscribe_type = '';
 
-        $sub_type_array = ['clash', 'sub'];
+        $sub_type_array = ['clash', 'sub', 'ssd', 'surge', 'surfboard', 'quantumult', 'quantumultx', 'list'];
         $hasSubType = false;
         foreach ($sub_type_array as $key) {
-            if (isset($opts[$key])) {
-                $query_value = $opts[$key];
-                if ($query_value != '0' && $query_value != '') {
-                    // 兼容代码开始
-                    if ($key == 'sub' && $query_value != 3) {
-                        $query_value = 3;
-                    }
-                    // 兼容代码结束
-                    $SubscribeExtend = self::getSubscribeExtend($key, $query_value);
-                    $filename = $SubscribeExtend['filename'] . '_' . time() . '.' . $SubscribeExtend['suffix'];
-                    $subscribe_type = $SubscribeExtend['filename'];
-                    $class = ('get' . $SubscribeExtend['class']);
-                    $content = self::$class($user, $query_value, $opts, $Rule);
-                    $hasSubType = true;
-                    break;
+            if (!isset($opts[$key])) {
+                continue;
+            }
+            $query_value = $opts[$key];
+            if ($query_value != '0' && $query_value != '') {
+                // 兼容代码开始
+                if ($key == 'sub' && $query_value != 3) {
+                    $query_value = 3;
                 }
+                // 兼容代码结束
+                $SubscribeExtend = self::getSubscribeExtend($key, $query_value);
+                $filename = $SubscribeExtend['filename'] . '_' . time() . '.' . $SubscribeExtend['suffix'];
+                $subscribe_type = $SubscribeExtend['filename'];
+                $class = ('get' . $SubscribeExtend['class']);
+                $content = Subcribe::$class($user, $query_value, $opts, $Rule);
+                $hasSubType = true;
+                break;
             }
         }
         if (!$hasSubType) {
             $userAgent = strtolower($request->getHeader('User-Agent')[0] ?? '');
-//            echo '$userAgent = ' . $userAgent . PHP_EOL;
             $client = 'unknown';
             foreach (self::$clientFlags as $type => $flags) {
                 foreach ($flags as $flag) {
@@ -131,13 +143,15 @@ class LinkController extends BaseController
                     }
                 }
             }
-//            echo '$client = '.$client.PHP_EOL;
             $SubscribeExtend = self::getSubscribeExtend($client);
             $filename = $SubscribeExtend['filename'] . '_' . time() . '.' . $SubscribeExtend['suffix'];
             $subscribe_type = $SubscribeExtend['filename'];
             $class = ('get' . $SubscribeExtend['class']);
-            $content = self::$class($user, 0, $opts, $Rule);
+            // Lists 类需要传入具体的列表名（如 surge / quantumult / shadowrocket）
+            $list = ($SubscribeExtend['class'] === 'Lists' ? $client : 0);
+            $content = Subcribe::$class($user, $list, $opts, $Rule);
         }
+
         $getBody = self::getBody($user, $response, $content, $filename);
         // 记录订阅日志
         if ($_ENV['subscribeLog'] === true) {
@@ -155,15 +169,77 @@ class LinkController extends BaseController
      *
      * @return array
      */
-    public static function getSubscribeExtend($type, $value = null)
+    public static function getSubscribeExtend(string $type, $value = null): array
     {
         switch ($type) {
+            case 'ss':
+                $return = [
+                    'filename' => 'SS',
+                    'suffix' => 'txt',
+                    'class' => 'Sub'
+                ];
+                break;
+            case 'ssa':
+                $return = [
+                    'filename' => 'SSA',
+                    'suffix' => 'json',
+                    'class' => 'Lists'
+                ];
+                break;
+            case 'ssd':
+                $return = [
+                    'filename' => 'SSD',
+                    'suffix' => 'txt',
+                    'class' => 'SSD'
+                ];
+                break;
+            case 'ssr':
+                $return = [
+                    'filename' => 'SSR',
+                    'suffix' => 'txt',
+                    'class' => 'Sub'
+                ];
+                break;
             case 'sub':
-                $return = self::getSubscribeExtend('v2rayn');
+                $strArray = [
+                    1 => 'ssr',
+                    2 => 'ss',
+                    3 => 'v2rayn',
+                    4 => 'trojan',
+                ];
+                $str = (isset($strArray[$value]) ? $strArray[$value] : $strArray[1]);
+                $return = self::getSubscribeExtend($str);
                 break;
             case 'clash':
+                if ($value !== null) {
+                    $return = self::getSubscribeExtend((int)$value == 2 ? 'clashr' : 'clash');
+                } else {
+                    $return = [
+                        'filename' => 'Clash',
+                        'suffix' => 'yaml',
+                        'class' => 'Clash'
+                    ];
+                }
+                break;
+            case 'surge':
+                if ($value !== null) {
+                    $return = [
+                        'filename' => 'Surge',
+                        'suffix' => 'conf',
+                        'class' => 'Surge'
+                    ];
+                    $return['filename'] .= $value;
+                } else {
+                    $return = [
+                        'filename' => 'SurgeList',
+                        'suffix' => 'list',
+                        'class' => 'Lists'
+                    ];
+                }
+                break;
+            case 'clashr':
                 $return = [
-                    'filename' => 'Clash',
+                    'filename' => 'ClashR',
                     'suffix' => 'yaml',
                     'class' => 'Clash'
                 ];
@@ -175,9 +251,92 @@ class LinkController extends BaseController
                     'class' => 'Sub'
                 ];
                 break;
+            case 'kitsunebi':
+                $return = [
+                    'filename' => 'Kitsunebi',
+                    'suffix' => 'txt',
+                    'class' => 'Lists'
+                ];
+                break;
+            case 'surfboard':
+                $return = [
+                    'filename' => 'Surfboard',
+                    'suffix' => 'conf',
+                    'class' => 'Surfboard'
+                ];
+                break;
+            case 'quantumult':
+                if ($value !== null) {
+                    if ((int)$value == 2) {
+                        $return = self::getSubscribeExtend('quantumult_sub');
+                    } else {
+                        $return = self::getSubscribeExtend('quantumult_conf');
+                    }
+                } else {
+                    $return = [
+                        'filename' => 'Quantumult',
+                        'suffix' => 'conf',
+                        'class' => 'Lists'
+                    ];
+                }
+                break;
+            case 'quantumultx':
+                $return = [
+                    'filename' => 'QuantumultX',
+                    'suffix' => 'txt',
+                    'class' => 'Lists'
+                ];
+                if ($value !== null) {
+                    $return['class'] = 'QuantumultX';
+                }
+                break;
+            case 'shadowrocket':
+                $return = [
+                    'filename' => 'Shadowrocket',
+                    'suffix' => 'txt',
+                    'class' => 'Lists'
+                ];
+                break;
+            case 'clash_provider':
+                $return = [
+                    'filename' => 'ClashProvider',
+                    'suffix' => 'yaml',
+                    'class' => 'Lists'
+                ];
+                break;
+            case 'clashr_provider':
+                $return = [
+                    'filename' => 'ClashRProvider',
+                    'suffix' => 'yaml',
+                    'class' => 'Lists'
+                ];
+                break;
+            case 'quantumult_sub':
+                $return = [
+                    'filename' => 'QuantumultSub',
+                    'suffix' => 'conf',
+                    'class' => 'Quantumult'
+                ];
+                break;
+            case 'quantumult_conf':
+                $return = [
+                    'filename' => 'QuantumultConf',
+                    'suffix' => 'conf',
+                    'class' => 'Quantumult'
+                ];
+                break;
+            case 'list':
+                // ?list=xxx 统一入口
+                $list = (string)($value ?? '');
+                $map = [
+                    'clash' => 'clash_provider',
+                    'clashr' => 'clashr_provider',
+                ];
+                $return = self::getSubscribeExtend($map[$list] ?? ($list !== '' ? $list : 'v2rayn'));
+                break;
             default:
                 $return = [
-                    'filename' => 'V2Ray',
+                    'filename' => 'UndefinedNode',
                     'suffix' => 'txt',
                     'class' => 'Sub'
                 ];
@@ -233,6 +392,10 @@ class LinkController extends BaseController
                 ' attachment; filename=' . $filename
             )
             ->withHeader(
+                'profile-update-interval',
+                '24'
+            )
+            ->withHeader(
                 'Subscription-Userinfo',
                 (' upload=' . $user->u
                     . '; download=' . $user->d
@@ -253,144 +416,66 @@ class LinkController extends BaseController
      */
     public static function getSubinfo($user, $int = 0)
     {
-        if ($int == 0) {
-            $int = '';
-        }
-        $userapiUrl = $_ENV['subUrl'] . self::GenerateSSRSubCode($user->id);
-        $return_info = [
-            'link' => '',
-            // sub
-            'ss' => '?sub=2',
-            'ssr' => '?sub=1',
-            'v2ray' => '?sub=3',
-            'trojan' => '?sub=4',
-            // apps
-            'ssa' => '?list=ssa',
-            'clash' => '?clash=1',
-            'clash_provider' => '?list=clash',
-            'clashr' => '?clash=2',
-            'clashr_provider' => '?list=clashr',
-            'surge' => '?surge=' . $int,
-            'surge_node' => '?list=surge',
-            'surge2' => '?surge=2',
-            'surge3' => '?surge=3',
-            'surge4' => '?surge=4',
-            'surfboard' => '?surfboard=1',
-            'quantumult' => '?quantumult=' . $int,
-            'quantumult_v2' => '?list=quantumult',
-            'quantumult_sub' => '?quantumult=2',
-            'quantumult_conf' => '?quantumult=3',
-            'quantumultx' => '?list=quantumultx',
-            'shadowrocket' => '?list=shadowrocket',
-            'kitsunebi' => '?list=kitsunebi'
-        ];
-
-        return array_map(
-            function ($item) use ($userapiUrl) {
-                return ($userapiUrl . $item);
-            },
-            $return_info
-        );
+        return Subcribe::getSubinfo($user, $int);
     }
 
     public static function getListItem($item, $list)
     {
-        $return = null;
-        switch ($list) {
-            case 'ss':
-                $return = AppURI::getSSURI($item, 1);
-                break;
-            case 'ssr':
-                $return = AppURI::getItemUrl($item, 0);
-                break;
-            case 'ssa':
-                $return = AppURI::getSSJSON($item);
-                break;
-            case 'surge':
-                $return = AppURI::getSurgeURI($item, 3);
-                break;
-            case 'clash':
-                $return = AppURI::getClashURI($item);
-                break;
-            case 'clashr':
-                $return = AppURI::getClashURI($item, true);
-                break;
-            case 'v2rayn':
-                $return = AppURI::getV2RayNURI($item);
-                break;
-            case 'trojan':
-                $return = AppURI::getTrojanURI($item);
-                break;
-            case 'kitsunebi':
-                $return = AppURI::getKitsunebiURI($item);
-                break;
-            case 'quantumult':
-                $return = AppURI::getQuantumultURI($item, true);
-                break;
-            case 'quantumultx':
-                $return = AppURI::getQuantumultXURI($item);
-                break;
-            case 'shadowrocket':
-                $return = AppURI::getShadowrocketURI($item);
-                break;
-        }
-        return $return;
+        return Subcribe::getListItem($item, $list);
     }
 
     public static function getListExtend($user, $list)
     {
-        $return = [];
-        $info_array = (count($_ENV['sub_message']) != 0 ? (array)$_ENV['sub_message'] : []);
-        if (strtotime($user->expire_in) > time()) {
-            if ($user->transfer_enable == 0) {
-                $unusedTraffic = '请勿使用-剩余流量：0';
-            } else {
-                $unusedTraffic = '请勿使用-剩余流量：' . $user->unusedTraffic();
-            }
-            $expire_in = '请勿使用-过期时间：';
-            if ($user->class_expire != '1989-06-04 00:05:00') {
-                $userClassExpire = explode(' ', $user->class_expire);
-                $expire_in .= $userClassExpire[0];
-            } else {
-                $expire_in .= '无限期';
-            }
-        } else {
-            $unusedTraffic = '账户已过期，请续费后使用';
-            $expire_in = '账户已过期，请续费后使用';
-        }
-        $info_array[] = $unusedTraffic;
-        $info_array[] = $expire_in;
-        $baseUrl = explode('//', $_ENV['baseUrl'])[1];
-        $baseUrl = explode('/', $baseUrl)[0];
-        $Extend = [
-            'remark' => '',
-            'type' => 'vmess',
-            'add' => $baseUrl,
-            'address' => $baseUrl,
-            'port' => 10086,
-            'method' => 'chacha20-ietf',
-            'passwd' => $user->passwd,
-            'id' => $user->getUuid(),
-            'aid' => 0,
-            'net' => 'tcp',
-            'headerType' => 'none',
-            'host' => '',
-            'path' => '/',
-            'tls' => '',
-            'protocol' => 'origin',
-            'protocol_param' => '',
-            'obfs' => 'plain',
-            'obfs_param' => '',
-            'group' => $_ENV['appName']
-        ];
-        foreach ($info_array as $remark) {
-            $Extend['remark'] = $remark;
-            $out = self::getListItem($Extend, $list);
-            if ($out !== null) $return[] = $out;
-        }
-        return $return;
+        return Subcribe::getListExtend($user, $list);
     }
 
+    /**
+     * 输出节点列表
+     */
+    public static function getLists($user, $list, $opts, $Rule)
+    {
+        return Subcribe::getLists($user, $list, $opts, $Rule);
+    }
+
+    /**
+     * Surge 配置
+     */
+    public static function getSurge($user, $surge, $opts, $Rule)
+    {
+        return Subcribe::getSurge($user, (int)$surge, $opts, $Rule);
+    }
+
+    /**
+     * Quantumult 配置
+     */
+    public static function getQuantumult($user, $quantumult, $opts, $Rule)
+    {
+        return Subcribe::getQuantumult($user, (int)$quantumult, $opts, $Rule);
+    }
+
+    /**
+     * QuantumultX 配置
+     */
+    public static function getQuantumultX($user, $quantumultx, $opts, $Rule)
+    {
+        return Subcribe::getQuantumultX($user, (int)$quantumultx, $opts, $Rule);
+    }
+
+    /**
+     * Surfboard 配置
+     */
+    public static function getSurfboard($user, $surfboard, $opts, $Rule)
+    {
+        return Subcribe::getSurfboard($user, (int)$surfboard, $opts, $Rule);
+    }
+
+    /**
+     * SSD 订阅
+     */
+    public static function getSSD($user, $ssd, $opts, $Rule)
+    {
+        return Subcribe::getSSD($user, (int)$ssd, $opts, $Rule);
+    }
 
     /**
      * Clash 配置
@@ -404,22 +489,7 @@ class LinkController extends BaseController
      */
     public static function getClash($user, $clash, $opts, $Rule)
     {
-        $ssr_support = ($clash == 2 ? true : false);
-        $items = URL::getAllItems($user, $Rule);
-        $Proxys = [];
-        foreach ($items as $item) {
-            $Proxy = AppURI::getClashURI($item, $ssr_support);
-            if ($Proxy !== null) {
-                $Proxys[] = $Proxy;
-            }
-        }
-        if (isset($opts['profiles']) && in_array($opts['profiles'], array_keys($_ENV['Clash_Profiles']))) {
-            $Profiles = $opts['profiles'];
-        } else {
-            $Profiles = $_ENV['Clash_DefaultProfiles']; // 默认策略组
-        }
-
-        return ConfController::getClashConfs($user, $Proxys, $_ENV['Clash_Profiles'][$Profiles]);
+        return Subcribe::getClash($user, (int)$clash, $opts, $Rule);
     }
 
     /**
@@ -434,14 +504,6 @@ class LinkController extends BaseController
      */
     public static function getSub($user, $sub, $opts, $Rule)
     {
-        $return_url = '';
-        // 拼接流量、到期时间、额外消息
-        $getListExtend = $Rule['extend'] ? self::getListExtend($user, 'v2rayn') : [];
-        // 获取所有节点
-        $return_url .= URL::getAllUrl($user, $Rule);
-        if ($Rule['extend']) {
-            $return_url .= implode(PHP_EOL, $getListExtend) . PHP_EOL;
-        }
-        return base64_encode($return_url);
+        return Subcribe::getSub($user, (int)$sub, $opts, $Rule);
     }
 }

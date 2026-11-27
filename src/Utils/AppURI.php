@@ -50,27 +50,66 @@ class AppURI
         }
         return $ssurl;
     }
+
+    /**
+     * @param array $item
+     * @return string
+     * SS节点的方法
+     */
     public static function getSSURI(array $item)
     {
         $personal_info = $item['method'] . ':' . $item['passwd'];
-        $ssurl = 'ss://' . Tools::base64_url_encode($personal_info) . '@' . $item['address'] . ':' . $item['port'];
-        $ssurl .= ($_ENV['add_appName_to_ss_uri'] === true
-            ? '#' . rawurlencode($_ENV['appName'] . ' - ' . $item['remark'])
-            : '#' . rawurlencode($item['remark']));
-        return $ssurl;
+        $plugin = '';
+        if (!empty($item['obfs'])) {
+            $obfs = explode(';', $item['obfs']);
+            $plugin = '?plugin=obfs-local';
+            foreach ($obfs as $obf) {
+                if (strpos($obf, 'path') !== false) {
+                    $obf = str_replace('path', 'obfs-uri', $obf);
+                }
+                $plugin .= ';' . rawurlencode($obf);
+            }
+        }
+        $return = 'ss://' . Tools::base64_url_encode($personal_info) . '@' . $item['address'] . ':' . $item['port'] . $plugin . '#' . rawurlencode($item['remark']);
+        return $return;
     }
+
+    public static function getTUICURI(array $item)
+    {
+        $return = 'tuic://' . $item['server'] . ':' . $item['port']
+            . '?alpn' . rawurlencode('[0]') . '=h3'
+            . '&insecure=0'
+            . '&uuid=' . $item['uuid']
+            . '&password=' . $item['password']
+            . '&udp_relay_mode=' . $item['udp-relay-mode']
+            . '&congestion_control=' . $item['congestion-controller']
+            . '#' . rawurlencode($item['name']);
+        return $return;
+    }
+
+    public static function getAnyTLSURI(array $item)
+    {
+        $return = 'anytls://' . $item['uuid'] . '@' . $item['server'] . ':' . $item['port'] . '?sni=' . $item['server'] . '&insecure=0' . '#' . rawurlencode($item['name']);
+        return $return;
+    }
+
+    /**
+     * @param array $item
+     * @return string|null
+     * Vmess和VLESS的方法
+     */
     public static function getV2RayNURI(array $item)
     {
         $return = null;
         switch ($item['type']) {
             case 'vmess':
                 $node = [
-                    'v' => "2",
+                    'v' => 2,
                     'ps' => $item['remark'],
                     'add' => $item['add'],
-                    'port' => (string)$item['port'],
+                    'port' => $item['port'],
                     'id' => $item['id'],
-                    'aid' => (string)$item['aid'],
+                    'aid' => $item['aid'],
                     'net' => $item['net'],
                     'type' => $item['headerType'],
                     'host' => $item['host'],
@@ -87,18 +126,142 @@ class AppURI
                     'encryption' => 'none',
                     'type' => $item['net'],
                     'security' => $item['security'],
-                    'flow' => $item['flow'],
+                    'flow' => $item['flow'] ?? null,
                     'pbk' => $item['pbk'],
                     'sni' => $item['sni'],
-                    'servername' => $item['servername'],
+                    'servername' => $item['servername'] ?? null,
                     'fp' => Tools::getRandFingerprint()
                 ];
                 $result = http_build_query($node);
                 $return = ('vless://' . $item['id'] . '@' . $item['add'] . ':' . $item['port'] . '?' . $result . '#' . rawurlencode($item['remark']));
                 break;
             case 'ss':
-                $personal_info = $item['method'] . ':' . $item['passwd'];
-                $return = 'ss://' . Tools::base64_url_encode($personal_info) . '@' . $item['address'] . ':' . $item['port'].'#' . rawurlencode($item['remark']);
+                $return = self::getSSURI($item);
+                break;
+        }
+        return $return;
+    }
+
+    /**
+     * @param array $item
+     * @param bool $ssr_support
+     * @return array|null
+     * clash的方法
+     */
+    public static function getClashURI(array $item, bool $ssr_support = false)
+    {
+        $return = null;
+        if ($item['type'] == 'ssr' && $ssr_support === false) {
+            return $return;
+        }
+        switch ($item['type']) {
+            case 'ss':
+                $method = ['rc4-md5-6', 'camellia-128-cfb', 'camellia-192-cfb', 'camellia-256-cfb', 'bf-cfb', 'cast5-cfb', 'des-cfb', 'des-ede3-cfb', 'idea-cfb', 'rc2-cfb', 'seed-cfb', 'salsa20', 'chacha20', 'xsalsa20', 'none'];
+                if (in_array($item['method'], $method)) {
+                    // 不支持的
+                    break;
+                }
+                $return = [
+                    'name' => $item['remark'],
+                    'type' => 'ss',
+                    'server' => $item['address'],
+                    'port' => $item['port'],
+                    'cipher' => $item['method'],
+                    'password' => $item['passwd'],
+                    'udp' => true
+                ];
+                if (!empty($item['obfs'])) {
+                    $return['plugin'] = 'obfs';
+                    $return['plugin-opts']['mode'] = 'http';
+                    $obfs = explode(';', $item['obfs']);
+                    foreach ($obfs as $obf) {
+                        if (strpos($obf, 'obfs-host') !== false) {
+                            $return['plugin-opts']['host'] = explode('=', $obf)[1];
+                        } else if (strpos($obf, 'path') !== false) {
+                            $return['plugin-opts']['path'] = explode('=', $obf)[1];
+                        }
+                    }
+                }
+                break;
+            case 'tuic':
+                $return = [
+                    'name' => $item['name'],
+                    'type' => 'tuic',
+                    'server' => $item['server'],
+                    'port' => $item['port'],
+                    'uuid' => $item['uuid'],
+                    'password' => $item['password'],
+                    'skip-cert-verify' => false,
+                    'alpn' => ['h3'],
+                    'congestion-controller' => $item['congestion-controller'],
+                    'udp-relay-mode' => $item['udp-relay-mode']
+                ];
+                break;
+            case 'vmess':
+                if (!in_array($item['net'], array('ws', 'tcp'))) {
+                    break;
+                }
+                $return = [
+                    'name' => $item['remark'],
+                    'type' => 'vmess',
+                    'server' => $item['add'],
+                    'port' => $item['port'],
+                    'uuid' => $item['id'],
+                    'alterId' => $item['aid'],
+                    'cipher' => 'auto',
+                    'udp' => true
+                ];
+                if ($item['net'] == 'ws') {
+                    $return['network'] = 'ws';
+                    $return['ws-path'] = $item['path'];
+                    $return['ws-headers']['Host'] = ($item['host'] != '' ? $item['host'] : $item['add']);
+                }
+                if ($item['tls'] == 'tls') {
+                    $return['tls'] = true;
+                    $return['servername'] = $item['host'];
+                    if ($item['verify_cert'] == false) {
+                        $return['skip-cert-verify'] = true;
+                    }
+                }
+                break;
+            case 'vless':
+                if (!in_array($item['net'], array('ws', 'tcp'))) {
+                    break;
+                }
+                $return = [
+                    'name' => $item['remark'],
+                    'type' => 'vless',
+                    'server' => $item['add'],
+                    'port' => $item['port'],
+                    'uuid' => $item['id'],
+                    'alterId' => $item['aid'],
+                    'cipher' => 'auto',
+                    'udp' => true,
+                    'flow' => $item['flow'] ?? null
+                ];
+                if ($item['security'] == 'tls') {
+                    $return['tls'] = true;
+                    $return['servername'] = $item['host'];
+                } else if ($item['security'] == 'reality') {
+                    $return['tls'] = true;
+                    $return['servername'] = $item['sni'];
+                    $return['client-fingerprint'] = Tools::getRandFingerprint();
+                    $return['reality-opts'] = [
+                        'public-key' => $item['pbk'],
+                        'short-id' => null
+                    ];
+                }
+                break;
+            case 'anytls':
+                $return = [
+                    'name' => $item['name'],
+                    'type' => 'anytls',
+                    'server' => $item['server'],
+                    'port' => $item['port'],
+                    'password' => $item['uuid'],
+                    'udp' => true,
+                    'sni' => $item['server']
+                ];
                 break;
         }
         return $return;
@@ -113,7 +276,7 @@ class AppURI
                     break;
                 }
                 if ($item['type'] == 'ss') {
-                    $return = ($item['remark'] . ' = custom, ' . $item['address'] . ', ' . $item['port'] . ', ' . $item['method'] . ', ' . $item['passwd'] . ', https://raw.githubusercontent.com/lhie1/Rules/master/SSEncrypt.module' . URL::getSurgeObfs($item));
+                    $return = ($item['remark'] . ' = custom, ' . $item['address'] . ', ' . $item['port'] . ', ' . $item['method'] . ', ' . $item['passwd'] . ', https://raw.githubusercontent.com/lhie1/Rules/master/SSEncrypt.module' . self::getSurgeObfs($item));
                 }
                 break;
             default:
@@ -122,7 +285,7 @@ class AppURI
                         if ($item['obfs'] == 'v2ray') {
                             break;
                         }
-                        $return = ($item['remark'] . ' = ss, ' . $item['address'] . ', ' . $item['port'] . ', encrypt-method=' . $item['method'] . ', password=' . $item['passwd'] . URL::getSurgeObfs($item) . ', udp-relay=true');
+                        $return = ($item['remark'] . ' = ss, ' . $item['address'] . ', ' . $item['port'] . ', encrypt-method=' . $item['method'] . ', password=' . $item['passwd'] . self::getSurgeObfs($item) . ', udp-relay=true');
                         break;
                     case 'vmess':
                         if (!in_array($item['net'], ['ws', 'tcp'])) {
@@ -137,12 +300,31 @@ class AppURI
                         $return = $item['remark'] . ' = vmess, ' . $item['add'] . ', ' . $item['port'] . ', username = ' . $item['id'] . $ws . $tls;
                         break;
                     case 'trojan':
-                        $return = ($item['remark'] . ' = trojan, ' . $item['address'] . ', ' . $item['port'] . ', password=' . $item['passwd']) . ", sni=" . $item['host'];
+                        $return = ($item['remark'] . ' = trojan, ' . $item['address'] . ', ' . $item['port'] . ', password=' . $item['passwd']);
                         break;
                 }
                 break;
         }
         return $return;
+    }
+
+    public static function getSurgeObfs(array $item): string
+    {
+        $ss_obfs_list = Config::getSupportParam('ss_obfs');
+        $plugin = '';
+        if (in_array($item['obfs'], $ss_obfs_list)) {
+            if (strpos($item['obfs'], 'http') !== false) {
+                $plugin .= ', obfs=http';
+            } else {
+                $plugin .= ', obfs=tls';
+            }
+            if ($item['obfs_param'] != '') {
+                $plugin .= ', obfs-host=' . $item['obfs_param'];
+            } else {
+                $plugin .= ', obfs-host=wns.windows.com';
+            }
+        }
+        return $plugin;
     }
 
     public static function getQuantumultURI(array $item, bool $base64_encode = false)
@@ -153,7 +335,7 @@ class AppURI
                 if ($item['obfs'] == 'v2ray') {
                     break;
                 }
-                $return = ($item['remark'] . ' = shadowsocks, ' . $item['address'] . ', ' . $item['port'] . ', ' . $item['method'] . ', "' . $item['passwd'] . '", upstream-proxy=false, upstream-proxy-auth=false' . URL::getSurgeObfs($item) . ', group=' . $_ENV['appName'] . '_ss');
+                $return = ($item['remark'] . ' = shadowsocks, ' . $item['address'] . ', ' . $item['port'] . ', ' . $item['method'] . ', "' . $item['passwd'] . '", upstream-proxy=false, upstream-proxy-auth=false' . self::getSurgeObfs($item) . ', group=' . $_ENV['appName'] . '_ss');
                 break;
             case 'ssr':
                 $return = ($item['remark'] . ' = shadowsocksr, ' . $item['address'] . ', ' . $item['port'] . ', ' . $item['method'] . ', "' . $item['passwd'] . '", protocol=' . $item['protocol'] . ', protocol_param=' . $item['protocol_param'] . ', obfs=' . $item['obfs'] . ', obfs_param="' . $item['obfs_param'] . '", group=' . $_ENV['appName']);
@@ -189,12 +371,6 @@ class AppURI
         $return = null;
         switch ($item['type']) {
             case 'ss':
-                // ;shadowsocks=example.com:80, method=chacha20, password=pwd, obfs=http, obfs-host=bing.com, obfs-uri=/resource/file, fast-open=false, udp-relay=false, server_check_url=http://www.apple.com/generate_204, tag=ss-01
-                // ;shadowsocks=example.com:80, method=chacha20, password=pwd, obfs=http, obfs-host=bing.com, obfs-uri=/resource/file, fast-open=false, udp-relay=false, tag=ss-02
-                // ;shadowsocks=example.com:443, method=chacha20, password=pwd, obfs=tls, obfs-host=bing.com, fast-open=false, udp-relay=false, tag=ss-03
-                // ;shadowsocks=example.com:80, method=aes-128-gcm, password=pwd, obfs=ws, fast-open=false, udp-relay=false, tag=ss-ws-01
-                // ;shadowsocks=example.com:80, method=aes-128-gcm, password=pwd, obfs=ws, obfs-uri=/ws, fast-open=false, udp-relay=false, tag=ss-ws-02
-                // ;shadowsocks=example.com:443, method=aes-128-gcm, password=pwd, obfs=wss, obfs-uri=/ws, fast-open=false, udp-relay=false, tag=ss-ws-tls
                 $return = ('shadowsocks=' . $item['address'] . ':' . $item['port'] . ', method=' . $item['method'] . ', password=' . $item['passwd']);
                 switch ($item['obfs']) {
                     case 'simple_obfs_http':
@@ -205,8 +381,9 @@ class AppURI
                     case 'simple_obfs_tls':
                         $return .= ', obfs=tls';
                         $return .= ($item['obfs_param'] != '' ? ', obfs-host=' . $item['obfs_param'] : ', obfs-host=wns.windows.com');
+                        $return .= ', obfs-uri=/';
                         break;
-                    case 'v2ray';
+                    case 'v2ray':
                         $return .= ($item['tls'] == 'tls' ? ', obfs=wss' : ', obfs=ws');
                         $return .= ', obfs-uri=' . $item['path'] . ', obfs-host=' . $item['host'];
                         break;
@@ -214,7 +391,6 @@ class AppURI
                 $return .= (', tag=' . $item['remark']);
                 break;
             case 'ssr':
-                // ;shadowsocks=example.com:443, method=chacha20, password=pwd, ssr-protocol=auth_chain_b, ssr-protocol-param=def, obfs=tls1.2_ticket_fastauth, obfs-host=bing.com, tag=ssr
                 $return = ('shadowsocks=' . $item['address'] . ':' . $item['port'] . ', method=' . $item['method'] . ', password=' . $item['passwd']);
                 $return .= (', ssr-protocol=' . $item['protocol']);
                 $return .= (', ssr-protocol-param=' . $item['protocol_param']);
@@ -223,11 +399,6 @@ class AppURI
                 $return .= (', tag=' . $item['remark']);
                 break;
             case 'vmess':
-                // ;vmess=example.com:80, method=none, password=23ad6b10-8d1a-40f7-8ad0-e3e35cd32291, fast-open=false, udp-relay=false, tag=vmess-01
-                // ;vmess=example.com:80, method=aes-128-gcm, password=23ad6b10-8d1a-40f7-8ad0-e3e35cd32291, fast-open=false, udp-relay=false, tag=vmess-02
-                // ;vmess=example.com:443, method=none, password=23ad6b10-8d1a-40f7-8ad0-e3e35cd32291, obfs=over-tls, fast-open=false, udp-relay=false, tag=vmess-tls
-                // ;vmess=example.com:80, method=chacha20-poly1305, password=23ad6b10-8d1a-40f7-8ad0-e3e35cd32291, obfs=ws, obfs-uri=/ws, fast-open=false, udp-relay=false, tag=vmess-ws
-                // ;vmess=example.com:443, method=chacha20-poly1305, password=23ad6b10-8d1a-40f7-8ad0-e3e35cd32291, obfs=wss, obfs-uri=/ws, fast-open=false, udp-relay=false, tag=vmess-ws-tls
                 if (!in_array($item['net'], ['ws', 'tcp'])) {
                     break;
                 }
@@ -244,8 +415,7 @@ class AppURI
                 $return .= (', tag=' . $item['remark']);
                 break;
             case 'trojan':
-                // ;trojan=example.com:443, password=pwd, over-tls=true, tls-verification=true, fast-open=false, udp-relay=false, tag=trojan-tls-01
-                $return = ('trojan=' . $item['address'] . ':' . $item['port'] . ', password=' . $item['passwd'] . ', tls-host=' . $item['host']);
+                $return = ('trojan=' . $item['address'] . ':' . $item['port'] . ', password=' . $item['passwd']);
                 $return .= ', over-tls=true, tls-verification=true';
                 $return .= (', tag=' . $item['remark']);
                 break;
@@ -261,7 +431,7 @@ class AppURI
                 if ($item['obfs'] == 'v2ray') {
                     break;
                 }
-                $return = ($item['remark'] . ' = custom, ' . $item['address'] . ', ' . $item['port'] . ', ' . $item['method'] . ', ' . $item['passwd'] . ', https://raw.githubusercontent.com/lhie1/Rules/master/SSEncrypt.module' . URL::getSurgeObfs($item));
+                $return = ($item['remark'] . ' = custom, ' . $item['address'] . ', ' . $item['port'] . ', ' . $item['method'] . ', ' . $item['passwd'] . ', https://raw.githubusercontent.com/lhie1/Rules/master/SSEncrypt.module' . self::getSurgeObfs($item));
                 break;
             case 'vmess':
                 if (!in_array($item['net'], ['ws', 'tcp'])) {
@@ -274,118 +444,6 @@ class AppURI
                     ? ', ws=true, ws-path=' . $item['path'] . ', ws-headers=host:' . $item['host']
                     : '');
                 $return = $item['remark'] . ' = vmess, ' . $item['add'] . ', ' . $item['port'] . ', username = ' . $item['id'] . $ws . $tls;
-                break;
-        }
-        return $return;
-    }
-
-    public static function getClashURI(array $item, bool $ssr_support = false)
-    {
-        $return = null;
-        if ($item['type'] == 'ssr' && $ssr_support === false) {
-            return $return;
-        }
-        switch ($item['type']) {
-            case 'ss':
-                $method = ['rc4-md5-6', 'camellia-128-cfb', 'camellia-192-cfb', 'camellia-256-cfb', 'bf-cfb', 'cast5-cfb', 'des-cfb', 'des-ede3-cfb', 'idea-cfb', 'rc2-cfb', 'seed-cfb', 'salsa20', 'chacha20', 'xsalsa20', 'none'];
-                if (in_array($item['method'], $method)) {
-                    // 不支持的
-                    break;
-                }
-                $return = [
-                    'name' => $item['remark'],
-                    'type' => 'ss',
-                    'server' => $item['address'],
-                    'port' => $item['port'],
-                    'cipher' => $item['method'],
-                    'password' => $item['passwd'],
-                    'udp' => true
-                ];
-                if (isset($item['obfs']) && $item['obfs'] != 'plain') {
-                    switch ($item['obfs']) {
-                        case 'simple_obfs_http':
-                            $return['plugin'] = 'obfs';
-                            $return['plugin-opts']['mode'] = 'http';
-                            break;
-                        case 'simple_obfs_tls':
-                            $return['plugin'] = 'obfs';
-                            $return['plugin-opts']['mode'] = 'tls';
-                            break;
-                        case 'v2ray':
-                            $return['plugin'] = 'v2ray-plugin';
-                            $return['plugin-opts']['mode'] = 'websocket';
-                            if ($item['tls'] == 'tls') {
-                                $return['plugin-opts']['tls'] = true;
-                                if ($item['verify_cert'] == false) {
-                                    $return['plugin-opts']['skip-cert-verify'] = true;
-                                }
-                            }
-                            $return['plugin-opts']['host'] = $item['host'];
-                            $return['plugin-opts']['path'] = $item['path'];
-                            break;
-                    }
-                    if ($item['obfs'] != 'v2ray') {
-                        if ($item['obfs_param'] != '') {
-                            $return['plugin-opts']['host'] = $item['obfs_param'];
-                        } else {
-                            $return['plugin-opts']['host'] = 'windowsupdate.windows.com';
-                        }
-                    }
-                }
-                break;
-            case 'vmess':
-                if (!in_array($item['net'], array('ws', 'tcp'))) {
-                    break;
-                }
-                $return = [
-                    'name' => $item['remark'],
-                    'type' => 'vmess',
-                    'server' => $item['add'],
-                    'port' => $item['port'],
-                    'uuid' => $item['id'],
-                    'alterId' => $item['aid'],
-                    'cipher' => 'auto',
-                    'udp' => true
-                ];
-                if ($item['net'] == 'ws') {
-                    $return['network'] = 'ws';
-                    $return['ws-path'] = $item['path'];
-                    $return['ws-headers']['Host'] = ($item['host'] != '' ? $item['host'] : $item['add']);
-                }
-                if ($item['tls'] == 'tls') {
-                    $return['tls'] = true;
-                    if ($item['verify_cert'] == false) {
-                        $return['skip-cert-verify'] = true;
-                    }
-                }
-                break;
-            case 'vless':
-                if (!in_array($item['net'], array('ws', 'tcp'))) {
-                    break;
-                }
-                $return = [
-                    'name' => $item['remark'],
-                    'type' => 'vless',
-                    'server' => $item['add'],
-                    'port' => $item['port'],
-                    'uuid' => $item['id'],
-                    'alterId' => $item['aid'],
-                    'cipher' => 'auto',
-                    'udp' => true,
-                    'flow' => $item['flow']
-                ];
-                if ($item['security'] == 'tls') {
-                    $return['tls'] = true;
-                    $return['servername'] = $item['host'];
-                } else if ($item['security'] == 'reality') {
-                    $return['tls'] = true;
-                    $return['servername'] = $item['sni'];
-                    $return['client-fingerprint'] = Tools::getRandFingerprint();
-                    $return['reality-opts'] = [
-                        'public-key' => $item['pbk'],
-                        'short-id' => null
-                    ];
-                }
                 break;
         }
         return $return;
@@ -454,11 +512,11 @@ class AppURI
                         $tls .= '&peer=' . $item['localserver'];
                     }
                 }
-                $return = ('vmess://' . Tools::base64_url_encode('auto:' . $item['id'] . '@' . $item['add'] . ':' . $item['port']) . '?remarks=' . rawurlencode($item['remark']) . $obfs . $tls . '&alterId=' . $item['aid']);
+                $return = ('vmess://' . Tools::base64_url_encode('chacha20-poly1305:' . $item['id'] . '@' . $item['add'] . ':' . $item['port']) . '?remarks=' . rawurlencode($item['remark']) . $obfs . $tls);
                 break;
             case 'trojan':
                 $return = ('trojan://' . $item['passwd'] . '@' . $item['address'] . ':' . $item['port']);
-                $return .= ('?peer=' . $item['host'] . '#' . rawurlencode($item['remark']));
+                $return .= ('#' . rawurlencode($item['remark']));
                 break;
         }
         return $return;
@@ -498,6 +556,53 @@ class AppURI
                     }
                 }
                 $return .= ('vmess://' . base64_encode('auto:' . $item['id'] . '@' . $item['add'] . ':' . $item['port']) . '?remark=' . rawurlencode($item['remark']) . $network . $protocol . '&aid=' . $item['aid'] . $tls);
+                break;
+        }
+        return $return;
+    }
+
+    public static function getSSDURI(array $item)
+    {
+        $return = null;
+        switch ($item['type']) {
+            case 'ss':
+                $return['remarks'] = $item['remark'];
+                $return['server'] = $item['address'];
+                $return['port'] = $item['port'];
+                $return['encryption'] = $item['method'];
+                $return['password'] = $item['passwd'];
+                $plugin_options = '';
+                if ($item['obfs'] != 'plain') {
+                    switch ($item['obfs']) {
+                        case 'simple_obfs_http':
+                            $return['plugin'] = 'simple-obfs';
+                            $plugin_options .= 'obfs=http;obfs-host=' . $item['obfs_param'];
+                            break;
+                        case 'simple_obfs_tls':
+                            $return['plugin'] = 'simple-obfs';
+                            $plugin_options .= 'obfs=tls;obfs-host=' . $item['obfs_param'];
+                            break;
+                        case 'v2ray':
+                            $return['plugin'] = 'v2ray';
+                            if ($item['net'] == 'ws') {
+                                $plugin_options .= 'mode=ws';
+                            }
+                            if ($item['tls'] == 'tls') {
+                                $plugin_options .= ';security=tls';
+                            } else {
+                                $plugin_options .= ';security=none';
+                            }
+                            $plugin_options .= ';path=' . $item['path'];
+                            if ($item['host'] != '') {
+                                $plugin_options .= ';host=' . $item['host'];
+                            } else {
+                                $plugin_options .= ';host=' . $item['address'];
+                            }
+                            break;
+                    }
+                }
+                $return['plugin_options'] = $plugin_options;
+                $return['ratio'] = $item['ratio'];
                 break;
         }
         return $return;
@@ -555,7 +660,7 @@ class AppURI
         switch ($item['type']) {
             case 'trojan':
                 $return = ('trojan://' . $item['passwd'] . '@' . $item['address'] . ':' . $item['port']);
-                $return .= ('?peer=' . $item['host'] . '&sni=' . $item['host'] . '#' . rawurlencode($item['remark']));
+                $return .= ('#' . rawurlencode($item['remark']));
                 break;
         }
         return $return;

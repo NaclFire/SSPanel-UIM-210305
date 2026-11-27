@@ -92,7 +92,7 @@ class ConfController extends BaseController
      *
      * @return string
      */
-    public static function getSurgeConfs($User, $AllProxys, $Nodes, $Configs)
+    public static function getSurgeConfs($User, $AllProxys, $Nodes, $Configs, $URL = null)
     {
         $General = (isset($Configs['General']) ? self::getSurgeConfGeneral($Configs['General']) : '');
 
@@ -112,7 +112,7 @@ class ConfController extends BaseController
         $Rule = self::getRule($Configs['Rule']);
 
         $Conf = [
-            '#!MANAGED-CONFIG ' . $_ENV['baseUrl'] . $_SERVER['REQUEST_URI'],
+            '#!MANAGED-CONFIG ' . ($URL ?: ($_ENV['baseUrl'] . ($_SERVER['REQUEST_URI'] ?? ''))),
             '',
             '#---------------------------------------------------#',
             '## 上次更新于：' . date("Y-m-d h:i:s"),
@@ -338,7 +338,7 @@ class ConfController extends BaseController
         );
 
         $Conf = [
-            '#!MANAGED-CONFIG ' . $_ENV['baseUrl'] . $_SERVER['REQUEST_URI'],
+            '#!MANAGED-CONFIG ' . $_ENV['baseUrl'] . ($_SERVER['REQUEST_URI'] ?? ''),
             '',
             '#---------------------------------------------------#',
             '## 上次更新于：' . date("Y-m-d h:i:s"),
