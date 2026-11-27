@@ -262,7 +262,8 @@ return function (SlimApp $app) {
 
         // Subscribe Log Mange
         $this->get('/subscribe', App\Controllers\Admin\SubscribeLogController::class . ':index');
-        $this->post('/subscribe/ajax', App\Controllers\Admin\SubscribeLogController::class . ':ajax_subscribe_log');
+        $this->post('/subscribe/summary/ajax', App\Controllers\Admin\SubscribeLogController::class . ':ajax_summary');
+        $this->post('/subscribe/detail/ajax', App\Controllers\Admin\SubscribeLogController::class . ':ajax_detail');
 
         // Detect Ban Mange
         $this->get('/detect/ban', App\Controllers\Admin\DetectBanLogController::class . ':index');

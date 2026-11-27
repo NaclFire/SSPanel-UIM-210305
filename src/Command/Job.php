@@ -203,14 +203,19 @@ class Job extends Command
             }
         }
 
-        $this::UpdateQQwry();
+        if (!$this->UpdateQQwry()) {
+            echo 'qqwry.dat 更新失败，保留现有文件' . PHP_EOL;
+        }
 
-        $iplocation = new QQWry();
-        $location = $iplocation->getlocation('8.8.8.8');
-        $Userlocation = $location['country'];
-        if (iconv('gbk', 'utf-8//IGNORE', $Userlocation) !== '美国') {
-            unlink(BASE_PATH . '/storage/qqwry.dat');
-            rename(BASE_PATH . '/storage/qqwry.dat.bak', BASE_PATH . '/storage/qqwry.dat');
+        $datFile = BASE_PATH . '/storage/qqwry.dat';
+        if (!file_exists($datFile)) {
+            echo 'qqwry.dat 不存在，请检查下载源或网络' . PHP_EOL;
+        } else {
+            $iplocation = new QQWry();
+            $location = $iplocation->getlocation('8.8.8.8');
+            if (!is_array($location) || empty($location['country'])) {
+                echo 'qqwry.dat 校验异常，请检查文件是否完整' . PHP_EOL;
+            }
         }
     }
 
@@ -573,37 +578,188 @@ class Job extends Command
         echo '节点流量入库结束' . PHP_EOL;
         echo '流量统计结束' . PHP_EOL;
     }
-    public function UpdateQQwry()
+    /**
+     * 下载 QQWry 数据
+     *
+     * @param string $url
+     * @return string|false
+     */
+    private function downloadQQwry($url)
     {
-        $tmpFile = sys_get_temp_dir() . '/qqwry.dat';
+        // 优先使用 PHP cURL，下载到内存
+        if (function_exists('curl_init')) {
+            $ch = curl_init($url);
+            curl_setopt_array($ch, [
+                CURLOPT_URL => $url,
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_FOLLOWLOCATION => true,
+                CURLOPT_CONNECTTIMEOUT => 15,
+                CURLOPT_TIMEOUT => 120,
+                CURLOPT_USERAGENT => 'Mozilla/5.0 (compatible; SSPanel-UIM QQWry Updater)',
+            ]);
 
-        $cmd = sprintf(
-            'curl -L --connect-timeout 15 --max-time 60 -o %s %s 2>&1',
-            escapeshellarg($tmpFile),
-            escapeshellarg('https://github.com/metowolf/qqwry.dat/releases/latest/download/qqwry.dat')
-        );
+            $data = curl_exec($ch);
+            $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $error = curl_error($ch);
+            curl_close($ch);
 
-        exec($cmd, $output, $code);
+            if ($data !== false && $httpCode >= 200 && $httpCode < 300 && strlen($data) > 1024) {
+                return $data;
+            }
 
-        if ($code !== 0) {
-            echo "下载失败:\n" . implode("\n", $output);
-            return;
+            echo "cURL 下载失败: HTTP {$httpCode} {$error}" . PHP_EOL;
         }
 
-        if (!file_exists($tmpFile) || filesize($tmpFile) < 1024) {
-            echo "下载文件异常";
-            return;
+        // cURL 不可用时使用 file_get_contents
+        $context = stream_context_create([
+            'http' => [
+                'timeout' => 60,
+                'user_agent' => 'Mozilla/5.0 (compatible; SSPanel-UIM QQWry Updater)',
+            ],
+        ]);
+        $data = @file_get_contents($url, false, $context);
+        if ($data !== false && strlen($data) > 1024) {
+            return $data;
+        }
+
+        // 最后尝试系统 curl，避免部分环境禁用 allow_url_fopen 或 PHP cURL 异常
+        if (function_exists('exec')) {
+            $tmpFile = tempnam(sys_get_temp_dir(), 'qqwry_');
+            if ($tmpFile !== false) {
+                $cmd = sprintf(
+                    'curl -L --connect-timeout 15 --max-time 120 -o %s %s 2>&1',
+                    escapeshellarg($tmpFile),
+                    escapeshellarg($url)
+                );
+
+                $output = [];
+                $code = 1;
+                exec($cmd, $output, $code);
+
+                if ($code === 0 && file_exists($tmpFile) && filesize($tmpFile) > 1024) {
+                    $data = file_get_contents($tmpFile);
+                    @unlink($tmpFile);
+                    if ($data !== false) {
+                        return $data;
+                    }
+                } else {
+                    echo "系统 curl 下载失败:\n" . implode("\n", $output) . PHP_EOL;
+                }
+
+                @unlink($tmpFile);
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * 校验 QQWry 数据头部是否完整
+     *
+     * QQWry 文件前 8 字节分别为首条、末条索引偏移，
+     * 索引区每条记录 7 字节。
+     *
+     * @param string $data
+     * @return bool
+     */
+    private function isValidQQwryData($data)
+    {
+        $length = strlen($data);
+        if ($length < 8192) {
+            return false;
+        }
+
+        $header = unpack('Vfirst/Vlast', substr($data, 0, 8));
+        if ($header === false) {
+            return false;
+        }
+
+        $first = (int)$header['first'];
+        $last = (int)$header['last'];
+
+        return $first > 0
+            && $last > $first
+            && $last < $length
+            && ($last - $first) % 7 === 0;
+    }
+
+    public function UpdateQQwry()
+    {
+        $urls = [
+            'https://github.com/metowolf/qqwry.dat/releases/latest/download/qqwry.dat',
+            'https://qqwry.mirror.noc.one/QQWry.Dat?from=sspanel_uim',
+        ];
+
+        $data = false;
+        foreach ($urls as $url) {
+            $data = $this->downloadQQwry($url);
+            if ($data !== false) {
+                break;
+            }
+        }
+
+        if ($data === false) {
+            echo 'qqwry.dat 下载失败' . PHP_EOL;
+            return false;
+        }
+
+        if (strlen($data) < 1024 * 100) {
+            echo 'qqwry.dat 文件大小异常' . PHP_EOL;
+            return false;
+        }
+
+        if (!$this->isValidQQwryData($data)) {
+            echo 'qqwry.dat 文件格式异常' . PHP_EOL;
+            return false;
         }
 
         $datFile = BASE_PATH . '/storage/qqwry.dat';
         $bakFile = BASE_PATH . '/storage/qqwry.dat.bak';
+        $tmpFile = $datFile . '.tmp';
 
-        if (file_exists($datFile)) {
-            @rename($datFile, $bakFile);
+        // 先写入同目录临时文件，避免跨文件系统 rename 失败导致原文件消失
+        if (@file_put_contents($tmpFile, $data) === false) {
+            echo 'qqwry.dat 临时文件写入失败' . PHP_EOL;
+            return false;
         }
 
-        rename($tmpFile, $datFile);
+        // 校验通过后再替换原文件
+        $valid = false;
+        try {
+            $qqwry = new QQWry($tmpFile);
+            $location = $qqwry->getlocation('8.8.8.8');
+            $qqwry->close();
+            unset($qqwry);
 
-        echo "qqwry.dat 更新成功";
+            $valid = is_array($location) && !empty($location['country']);
+        } catch (\Throwable $e) {
+            echo 'qqwry.dat 校验失败: ' . $e->getMessage() . PHP_EOL;
+        }
+
+        if (!$valid) {
+            @unlink($tmpFile);
+            echo 'qqwry.dat 校验失败，保留原文件' . PHP_EOL;
+            return false;
+        }
+
+        // 备份当前文件，复制而不是移动，保证替换失败时原文件仍然存在
+        if (file_exists($datFile) && !@copy($datFile, $bakFile)) {
+            @unlink($tmpFile);
+            echo 'qqwry.dat 备份失败，取消更新' . PHP_EOL;
+            return false;
+        }
+
+        if (!@rename($tmpFile, $datFile)) {
+            // rename 失败时尝试复制，避免直接丢失文件
+            if (!@copy($tmpFile, $datFile)) {
+                @unlink($tmpFile);
+                echo 'qqwry.dat 替换失败，保留原文件' . PHP_EOL;
+                return false;
+            }
+            @unlink($tmpFile);
+        }
+
+        echo 'qqwry.dat 更新成功' . PHP_EOL;
+        return true;
     }
 }

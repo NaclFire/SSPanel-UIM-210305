@@ -17,9 +17,9 @@ class QQWry
     private $totalip;
 
 
-    public function __construct()
+    public function __construct($filename = null)
     {
-        $filename = BASE_PATH . '/storage/qqwry.dat';
+        $filename = $filename ?: BASE_PATH . '/storage/qqwry.dat';
 
         $this->fp = 0;
 
@@ -36,6 +36,11 @@ class QQWry
 
 
     public function __destruct()
+    {
+        $this->close();
+    }
+
+    public function close()
     {
         if ($this->fp) {
             fclose($this->fp);

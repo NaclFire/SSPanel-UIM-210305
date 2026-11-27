@@ -84,19 +84,12 @@ class Tool extends Command
      */
     public function initQQWry()
     {
-        echo('开始下载纯真 IP 数据库....');
-        $qqwry = file_get_contents('https://qqwry.mirror.noc.one/QQWry.Dat?from=sspanel_uim');
-        if ($qqwry != '') {
-            $fp = fopen(BASE_PATH . '/storage/qqwry.dat', 'wb');
-            if ($fp) {
-                fwrite($fp, $qqwry);
-                fclose($fp);
-                echo('纯真 IP 数据库下载成功！');
-            } else {
-                echo('纯真 IP 数据库保存失败！');
-            }
+        echo('开始下载纯真 IP 数据库....' . PHP_EOL);
+        $job = new Job($this->argv);
+        if ($job->UpdateQQwry()) {
+            echo('纯真 IP 数据库下载成功！' . PHP_EOL);
         } else {
-            echo('下载失败！请重试，或在 https://github.com/SukkaW/qqwry-mirror/issues/new 反馈！');
+            echo('下载失败！请重试，或在 https://github.com/SukkaW/qqwry-mirror/issues/new 反馈！' . PHP_EOL);
         }
     }
 
