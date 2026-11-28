@@ -18,7 +18,7 @@
                                        value="{$edit_user->email}">
                             </div>
                             <div class="form-group form-group-label">
-                                <label class="floating-label" for="remark">备注(仅对管理员可见)</label>
+                                <label class="floating-label" for="remark">备注</label>
                                 <input class="form-control maxwidth-edit" id="remark" type="text"
                                        value="{$edit_user->remark}">
                             </div>
@@ -256,7 +256,7 @@
     //document.getElementById("class_expire").value="{$edit_user->class_expire}";
     window.addEventListener('load', () => {
         function submit() {
-            if ({$user->isAdmin()}) {
+            if ({if $user->isAdmin()}true{else}false{/if}) {
                 submitForAdmin()
             } else {
                 submitForSalesman()
@@ -279,7 +279,8 @@
                     enable,
                     remark: $$getValue('remark'),
                     node_speedlimit: $$getValue('node_speedlimit'),
-                    ban_time: $$getValue('ban_time'),
+                    // 代理编辑页不展示封禁时长，缺失时按不封禁处理
+                    ban_time: document.getElementById('ban_time') ? $$getValue('ban_time') : 0,
                     node_connector: $$getValue('node_connector')
                 },
                 success: data => {
