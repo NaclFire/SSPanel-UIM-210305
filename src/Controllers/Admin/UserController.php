@@ -569,10 +569,12 @@ class UserController extends AdminController
 
         if ($isAdmin) {
             if ($onlyAdmin && $onlySalesman) {
+                // 同时勾选只看管理员和只看代理时，显示管理员与代理
                 $query = User::where(function ($subQuery) {
                     $subQuery->where('is_admin', '=', 1)->orWhere('is_salesman', '=', 1);
                 });
             } else if ($onlyAdmin) {
+                // 只看管理员时仅显示 is_admin=1 的账号
                 $query = User::where('is_admin', '=', 1);
             } else if ($onlySalesman) {
                 $query = User::where('is_salesman', '=', 1);
