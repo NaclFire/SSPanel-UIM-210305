@@ -574,8 +574,9 @@ class UserController extends AdminController
                     $subQuery->where('is_admin', '=', 1)->orWhere('is_salesman', '=', 1);
                 });
             } else if ($onlyAdmin) {
-                // 只看管理员时仅显示 is_admin=1 的账号
-                $query = User::where('is_admin', '=', 1);
+                // 只看管理员时仅显示纯管理员（同时拥有代理身份的账号按代理处理）
+                $query = User::where('is_admin', '=', 1)
+                    ->where('is_salesman', '=', 0);
             } else if ($onlySalesman) {
                 $query = User::where('is_salesman', '=', 1);
             } else {
