@@ -381,14 +381,24 @@ class Job extends Command
                 'node_connector'
             ]);
         $redis = new RedisClient();
-        // 节点用户列表只下发“启用中且未过期”的账号
+        // 节点用户列表只下发“启用中”的账号；
+        // 是否再剔除已过期账号由后台配置项“节点不下发已过期账号”控制（默认关闭）
         // 注意：$users 仍需保留全量，下面的循环要用 enable == 0 的用户做 Radius 封禁与自动解封
+        $block_expired = Config::getconfig('Register.bool.NodeBlockExpiredUser') === true;
+        $now = time();
         $redis->setex(
             "users:all",
             120,
             json_encode(
                 $users->where('enable', 1)
-                    ->where('expire_in', '>', date('Y-m-d H:i:s'))
+                    ->filter(static function ($user) use ($block_expired, $now) {
+                        if (!$block_expired) {
+                            return true;
+                        }
+                        // “永不过期”的账号（1989-06-04 00:05:00 等哨兵值）始终下发
+                        return User::isNeverExpire($user->expire_in)
+                            || strtotime((string) $user->expire_in) > $now;
+                    })
                     ->values()->toArray()
             )
         );

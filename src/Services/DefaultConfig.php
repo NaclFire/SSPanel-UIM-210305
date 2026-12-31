@@ -384,6 +384,15 @@ class DefaultConfig
                 'operator_id'   => 0,
                 'operator_name' => '系统默认',
             ],
+            'Register.bool.NodeBlockExpiredUser' => [
+                'key'           => $key,
+                'type'          => 'bool',
+                'value'         => 0,
+                'name'          => '节点不下发已过期账号',
+                'comment'       => '开启后，账户过期时间早于当前时间的用户不会下发到节点（1989-06-04 00:05:00 视为永不过期），节点侧会拒绝其连接',
+                'operator_id'   => 0,
+                'operator_name' => '系统默认',
+            ],
             'Register.string.defaultClass_expire' => [
                 'key'           => $key,
                 'type'          => 'string',

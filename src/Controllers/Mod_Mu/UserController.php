@@ -4,6 +4,7 @@ namespace App\Controllers\Mod_Mu;
 
 use App\Controllers\BaseController;
 use App\Models\{Ip, Node, NodeOnlineLog, User};
+use App\Services\Config;
 use App\Services\RedisClient;
 use App\Utils\Tools;
 
@@ -22,7 +23,11 @@ class UserController extends BaseController
     {
         $redis = new RedisClient();
 
-        $expire_now = date('Y-m-d H:i:s');
+        // 是否剔除已过期账号（后台配置项，默认关闭）
+        $block_expired = Config::getconfig('Register.bool.NodeBlockExpiredUser') === true;
+        $now = time();
+        $expire_now = date('Y-m-d H:i:s', $now);
+        $never_expire_before = date('Y-m-d H:i:s', User::NEVER_EXPIRE_THRESHOLD);
 
         $node_id = $request->getQueryParam('node_id', '0');
 
@@ -67,9 +72,16 @@ class UserController extends BaseController
             // 防缓存击穿锁
             if (!$redis->get("users:lock")) {
                 $redis->setex("users:lock", 5, 1);
-                $users_raw = User::where('enable', 1)
-                    ->where('class', '>', 0)
-                    ->where('expire_in', '>', $expire_now)
+                $query = User::where('enable', 1)
+                    ->where('class', '>', 0);
+                if ($block_expired) {
+                    // 只下发未过期账号，“永不过期”的哨兵值同样保留
+                    $query->where(function ($query) use ($expire_now, $never_expire_before) {
+                        $query->where('expire_in', '>', $expire_now)
+                            ->orWhere('expire_in', '<=', $never_expire_before);
+                    });
+                }
+                $users_raw = $query
                     ->get([
                         'id',
                         'uuid',
@@ -116,8 +128,13 @@ class UserController extends BaseController
                 continue;
             }
 
-            // 过期账号不下发给节点（旧缓存里没有 expire_in 时跳过校验，兜底查询本身已过滤）
-            if (isset($user['expire_in']) && $user['expire_in'] <= $expire_now) {
+            // 过期账号不下发给节点；“永不过期”的账号（1989-06-04 00:05:00 等哨兵值）正常下发
+            if (
+                $block_expired &&
+                isset($user['expire_in']) &&
+                !User::isNeverExpire($user['expire_in']) &&
+                strtotime((string) $user['expire_in']) <= $now
+            ) {
                 continue;
             }
 

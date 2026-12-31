@@ -30,6 +30,13 @@ class User extends Model
 
     protected $table = 'user';
 
+    /**
+     * 「永不过期」的到期时间上界（含），对应 1989-06-04 00:05:00
+     *
+     * 站点历史数据用该日期表示账户永久有效；0000-00-00、空值等无法解析的值同样按永不过期处理
+     */
+    const NEVER_EXPIRE_THRESHOLD = 644447105;
+
     public $isLogin;
 
     public $isAdmin;
@@ -51,6 +58,21 @@ class User extends Model
     {
         $hash = md5(strtolower(trim($this->attributes['email'])));
         return 'https://cdn.v2ex.com/gravatar/' . $hash . "?&d=identicon";
+    }
+
+    /**
+     * 判断到期时间是否表示「永不过期」
+     *
+     * @param mixed $expire_in
+     *
+     * @return bool
+     */
+    public static function isNeverExpire($expire_in)
+    {
+        $timestamp = strtotime((string) $expire_in);
+
+        // 1989-06-04 00:05:00、0000-00-00 00:00:00、空值等都视为永不过期
+        return $timestamp === false || $timestamp <= self::NEVER_EXPIRE_THRESHOLD;
     }
 
     public function isAdmin()
