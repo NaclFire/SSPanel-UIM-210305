@@ -40,11 +40,19 @@ class AdminController extends UserController
 
         $salesmen = User::where('is_salesman', '=', 1)->orderBy('id')->get();
 
+        // 允许管理员查看自己账号下的统计信息，无需先将账号设为代理
+        $selfId = (int)$this->user->id;
+        $isSelf = $selfId > 0 && $salesmanId === $selfId;
+
         $selectedSalesman = null;
-        foreach ($salesmen as $salesman) {
-            if ((int)$salesman->id === $salesmanId) {
-                $selectedSalesman = $salesman;
-                break;
+        if ($isSelf) {
+            $selectedSalesman = $this->user;
+        } else {
+            foreach ($salesmen as $salesman) {
+                if ((int)$salesman->id === $salesmanId) {
+                    $selectedSalesman = $salesman;
+                    break;
+                }
             }
         }
 
@@ -52,7 +60,8 @@ class AdminController extends UserController
         $table_config = [];
 
         if ($selectedSalesman != null) {
-            $stats = $this->buildAccountStatsData($salesmanId, $startTime, $endTime);
+            // 查看自己时按订单金额统计实际支付，代理视角仍按代理实际支付金额统计
+            $stats = $this->buildAccountStatsData($salesmanId, $startTime, $endTime, $isSelf);
 
             $table_config['total_column'] = [
                 'datetime' => '购买时间',
@@ -62,7 +71,7 @@ class AdminController extends UserController
                 'email' => '邮箱',
                 'shop_name' => '套餐',
                 'price' => '订单金额',
-                'salesman_price' => '代理支付',
+                'salesman_price' => $isSelf ? '实付金额' : '代理支付',
                 'source' => '来源',
             ];
             $table_config['default_show_column'] = [
@@ -82,6 +91,7 @@ class AdminController extends UserController
         return $this->view()
             ->assign('salesmen', $salesmen)
             ->assign('salesmanId', $salesmanId)
+            ->assign('isSelf', $isSelf)
             ->assign('startDate', $startDate)
             ->assign('endDate', $endDate)
             ->assign('selectedSalesman', $selectedSalesman)
@@ -89,6 +99,7 @@ class AdminController extends UserController
             ->assign('renewCount', $stats['renewCount'])
             ->assign('totalCount', $stats['newCount'] + $stats['renewCount'])
             ->assign('totalPrice', number_format($stats['totalPrice'], 2, '.', ''))
+            ->assign('priceLabel', $isSelf ? '订单总额' : '代理实际支付')
             ->assign('salesmanBalance', $selectedSalesman != null
                 ? number_format((float)$selectedSalesman->money, 2, '.', '')
                 : '0.00')
@@ -105,9 +116,14 @@ class AdminController extends UserController
         [, , $startTime, $endTime] = $this->parseAccountStatsRange($queryParams);
 
         $details = [];
-        $salesman = User::where('id', '=', $salesmanId)
-            ->where('is_salesman', '=', 1)
-            ->first();
+        if ($salesmanId > 0 && $salesmanId === (int)$this->user->id) {
+            // 管理员查看自己账号的统计
+            $salesman = $this->user;
+        } else {
+            $salesman = User::where('id', '=', $salesmanId)
+                ->where('is_salesman', '=', 1)
+                ->first();
+        }
         if ($salesman != null) {
             $details = $this->buildAccountStatsData($salesmanId, $startTime, $endTime)['details'];
         }
@@ -288,7 +304,7 @@ class AdminController extends UserController
         ];
     }
 
-    private function buildAccountStatsData(int $salesmanId, ?int $startTime, ?int $endTime): array
+    private function buildAccountStatsData(int $salesmanId, ?int $startTime, ?int $endTime, bool $useOrderPrice = false): array
     {
         $result = $this->emptyAccountStatsData();
 
@@ -325,8 +341,13 @@ class AdminController extends UserController
             $buyer = $buyers->get($bought->userid);
             $shopId = (int)$bought->shopid;
             $price = (float)$bought->price;
-            // 消费金额按代理实际支付的价格统计，未记录代理价格的订单（管理员代开/其他）视为 0
-            $result['totalPrice'] += $bought->salesman_price !== null ? (float)$bought->salesman_price : 0;
+            // 消费金额按代理实际支付的价格统计，未记录代理价格的订单（管理员代开/其他）视为 0；
+            // 查看自己账号时按订单金额统计
+            if ($useOrderPrice) {
+                $result['totalPrice'] += $price;
+            } else {
+                $result['totalPrice'] += $bought->salesman_price !== null ? (float)$bought->salesman_price : 0;
+            }
 
             if ($isNew) {
                 ++$result['newCount'];

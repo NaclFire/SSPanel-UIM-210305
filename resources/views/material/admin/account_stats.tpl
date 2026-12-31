@@ -18,6 +18,7 @@
                 <div class="card-main">
                     <div class="card-inner">
                         <p>选择代理账号，查看其名下用户的新开通与续费情况，以及代理账户余额。</p>
+                        <p>点击「查看我的统计」可直接查看当前登录账号自己名下的数据。</p>
                         <p>时间范围留空表示全部时间；新开通/续费按用户历史首笔订单判定。</p>
                         <form method="get" action="/admin/account_stats">
                             <div class="row">
@@ -26,6 +27,9 @@
                                         <label class="floating-label" for="salesman_id">代理账号</label>
                                         <select class="form-control maxwidth-edit" id="salesman_id" name="salesman_id">
                                             <option value="0">请选择代理账号</option>
+                                            {if $isSelf}
+                                                <option value="{$user->id}" selected>{$user->user_name}（自己）</option>
+                                            {/if}
                                             {foreach $salesmen as $salesman}
                                                 <option value="{$salesman->id}" {if $salesmanId == $salesman->id}selected{/if}>
                                                     {$salesman->user_name}（ID: {$salesman->id}）
@@ -50,6 +54,8 @@
                                 </div>
                             </div>
                             <button type="submit" class="btn btn-brand">查看统计</button>
+                            <a class="btn btn-flat" id="account_stats_self"
+                               href="/admin/account_stats?salesman_id={$user->id}{if $startDate != ''}&amp;start_date={$startDate}{/if}{if $endDate != ''}&amp;end_date={$endDate}{/if}">查看我的统计</a>
                         </form>
                     </div>
                 </div>
@@ -91,7 +97,7 @@
                         <div class="card">
                             <div class="card-main">
                                 <div class="card-inner text-center">
-                                    <p>代理实际支付</p>
+                                    <p>{$priceLabel}</p>
                                     <h2>{$totalPrice}</h2>
                                 </div>
                             </div>
@@ -99,6 +105,7 @@
                     </div>
                 </div>
 
+                {if !$isSelf}
                 <div class="card">
                     <div class="card-main">
                         <div class="card-inner">
@@ -116,6 +123,7 @@
                         </div>
                     </div>
                 </div>
+                {/if}
 
                 <div class="row">
                     <div class="col-sm-6">
@@ -192,6 +200,7 @@
                     {include file='table/table.tpl'}
                 </div>
 
+                {if !$isSelf}
                 <div aria-hidden="true" class="modal modal-va-middle fade" id="balance_modal" role="dialog"
                      tabindex="-1">
                     <div class="modal-dialog modal-xs">
@@ -224,6 +233,7 @@
                         </div>
                     </div>
                 </div>
+                {/if}
                 {include file='dialog.tpl'}
             {/if}
         </section>
@@ -238,6 +248,7 @@
     window.addEventListener('load', () => {
         {include file='table/js_2.tpl'}
 
+        {if !$isSelf}
         $$.getElementById('balance_adjust_show').addEventListener('click', () => {
             $('#balance_modal').modal();
         });
@@ -273,6 +284,7 @@
                 }
             });
         });
+        {/if}
     })
 </script>
 {/if}
