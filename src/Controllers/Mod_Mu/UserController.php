@@ -22,6 +22,8 @@ class UserController extends BaseController
     {
         $redis = new RedisClient();
 
+        $expire_now = date('Y-m-d H:i:s');
+
         $node_id = $request->getQueryParam('node_id', '0');
 
         if ($node_id == '0') {
@@ -67,7 +69,7 @@ class UserController extends BaseController
                 $redis->setex("users:lock", 5, 1);
                 $users_raw = User::where('enable', 1)
                     ->where('class', '>', 0)
-                    ->where('expire_in', '>', date('Y-m-d H:i:s'))
+                    ->where('expire_in', '>', $expire_now)
                     ->get([
                         'id',
                         'uuid',
@@ -80,7 +82,8 @@ class UserController extends BaseController
                         'is_admin',
                         'u',
                         'd',
-                        'transfer_enable'
+                        'transfer_enable',
+                        'expire_in'
                     ])
                     ->toArray();
                 $redis->setex(
@@ -107,6 +110,16 @@ class UserController extends BaseController
         $filtered_users = [];
 
         foreach ($users as $user) {
+
+            // 兜底过滤：缓存可能是旧版本代码写入的（未剔除禁用/过期用户），这里再校验一次
+            if (isset($user['enable']) && $user['enable'] == 0) {
+                continue;
+            }
+
+            // 过期账号不下发给节点（旧缓存里没有 expire_in 时跳过校验，兜底查询本身已过滤）
+            if (isset($user['expire_in']) && $user['expire_in'] <= $expire_now) {
+                continue;
+            }
 
             if ($user['is_admin'] == 1) {
                 $filtered_users[] = $user;

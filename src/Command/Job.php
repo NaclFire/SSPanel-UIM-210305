@@ -376,14 +376,21 @@ class Job extends Command
                 'transfer_enable',
                 'class_expire',
                 'enable',
+                'expire_in',
                 'node_speedlimit',
                 'node_connector'
             ]);
         $redis = new RedisClient();
+        // 节点用户列表只下发“启用中且未过期”的账号
+        // 注意：$users 仍需保留全量，下面的循环要用 enable == 0 的用户做 Radius 封禁与自动解封
         $redis->setex(
             "users:all",
             120,
-            json_encode($users->toArray())
+            json_encode(
+                $users->where('enable', 1)
+                    ->where('expire_in', '>', date('Y-m-d H:i:s'))
+                    ->values()->toArray()
+            )
         );
         foreach ($users as $user) {
             if (($user->transfer_enable <= $user->u + $user->d || $user->enable == 0 || (strtotime($user->expire_in) < time() && strtotime($user->expire_in) > 644447105))
