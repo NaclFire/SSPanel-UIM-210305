@@ -6,6 +6,33 @@
         #end_date {
             padding-right: 14px;
         }
+
+        /* 汇总卡片：压缩内边距，长金额时按容器宽度自动缩小字号，保证居中且完整显示 */
+        .account-stat-card .card-inner {
+            margin: 16px 4px;
+            padding: 0 4px;
+        }
+
+        .account-stat-card p {
+            margin: 0 0 6px;
+            font-size: 13px;
+            color: #9a9a9a;
+        }
+
+        .account-stat-value {
+            font-size: 22px;
+            font-size: min(22px, 14cqi);
+            line-height: 1.3;
+            margin: 0;
+            white-space: nowrap;
+            text-align: center;
+            letter-spacing: -0.01em;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .account-stat-card {
+            container-type: inline-size;
+        }
     </style>
     <div class="content-header ui-content-header">
         <div class="container">
@@ -17,27 +44,33 @@
             <div class="card">
                 <div class="card-main">
                     <div class="card-inner">
-                        <p>选择代理账号，查看其名下用户的新开通与续费情况，以及代理账户余额。</p>
-                        <p>点击「查看我的统计」可直接查看当前登录账号自己名下的数据。</p>
-                        <p>时间范围留空表示全部时间；新开通/续费按用户历史首笔订单判定。</p>
+                        {if $user->isAdmin()}
+                            <p>选择代理账号，查看其名下用户的新开通与续费情况，以及代理账户余额。</p>
+                            <p>点击「查看我的统计」可直接查看当前登录账号自己名下的数据。</p>
+                        {else}
+                            <p>查看当前登录账号名下用户的新开通与续费情况。</p>
+                        {/if}
+                        <p>时间范围留空表示全部时间；新开通/续费按用户历史首笔订单判定；订单金额按原价统计，实际支付按每笔实付统计，折扣金额为两者差额。</p>
                         <form method="get" action="/admin/account_stats">
                             <div class="row">
-                                <div class="col-sm-4">
-                                    <div class="form-group form-group-label control-highlight-custom">
-                                        <label class="floating-label" for="salesman_id">代理账号</label>
-                                        <select class="form-control maxwidth-edit" id="salesman_id" name="salesman_id">
-                                            <option value="0">请选择代理账号</option>
-                                            {if $isSelf}
-                                                <option value="{$user->id}" selected>{$user->user_name}（自己）</option>
-                                            {/if}
-                                            {foreach $salesmen as $salesman}
-                                                <option value="{$salesman->id}" {if $salesmanId == $salesman->id}selected{/if}>
-                                                    {$salesman->user_name}（ID: {$salesman->id}）
-                                                </option>
-                                            {/foreach}
-                                        </select>
+                                {if $user->isAdmin()}
+                                    <div class="col-sm-4">
+                                        <div class="form-group form-group-label control-highlight-custom">
+                                            <label class="floating-label" for="salesman_id">代理账号</label>
+                                            <select class="form-control maxwidth-edit" id="salesman_id" name="salesman_id">
+                                                <option value="0">请选择代理账号</option>
+                                                {if $isSelf}
+                                                    <option value="{$user->id}" selected>{$user->user_name}（自己）</option>
+                                                {/if}
+                                                {foreach $salesmen as $salesman}
+                                                    <option value="{$salesman->id}" {if $salesmanId == $salesman->id}selected{/if}>
+                                                        {$salesman->user_name}（ID: {$salesman->id}）
+                                                    </option>
+                                                {/foreach}
+                                            </select>
+                                        </div>
                                     </div>
-                                </div>
+                                {/if}
                                 <div class="col-sm-4">
                                     <div class="form-group form-group-label control-highlight-custom">
                                         <label class="floating-label" for="start_date">开始日期</label>
@@ -54,8 +87,12 @@
                                 </div>
                             </div>
                             <button type="submit" class="btn btn-brand">查看统计</button>
-                            <a class="btn btn-flat" id="account_stats_self"
-                               href="/admin/account_stats?salesman_id={$user->id}{if $startDate != ''}&amp;start_date={$startDate}{/if}{if $endDate != ''}&amp;end_date={$endDate}{/if}">查看我的统计</a>
+                            {if $user->isAdmin()}
+                                <a class="btn btn-flat" id="account_stats_self"
+                                   href="/admin/account_stats?salesman_id={$user->id}{if $startDate != ''}&amp;start_date={$startDate}{/if}{if $endDate != ''}&amp;end_date={$endDate}{/if}">查看我的统计</a>
+                            {else}
+                                <span class="text-black-hint">当前登录账号：{$user->user_name}，仅显示自己名下的统计信息。</span>
+                            {/if}
                         </form>
                     </div>
                 </div>
@@ -63,42 +100,62 @@
 
             {if $selectedSalesman != null}
                 <div class="row">
-                    <div class="col-sm-6 col-md-3">
-                        <div class="card">
+                    <div class="col-sm-6 col-md-4 col-lg-2">
+                        <div class="card account-stat-card">
                             <div class="card-main">
                                 <div class="card-inner text-center">
                                     <p>新开通</p>
-                                    <h2>{$newCount}</h2>
+                                    <h2 class="account-stat-value">{$newCount}</h2>
                                 </div>
                             </div>
                         </div>
                     </div>
-                    <div class="col-sm-6 col-md-3">
-                        <div class="card">
+                    <div class="col-sm-6 col-md-4 col-lg-2">
+                        <div class="card account-stat-card">
                             <div class="card-main">
                                 <div class="card-inner text-center">
                                     <p>续费</p>
-                                    <h2>{$renewCount}</h2>
+                                    <h2 class="account-stat-value">{$renewCount}</h2>
                                 </div>
                             </div>
                         </div>
                     </div>
-                    <div class="col-sm-6 col-md-3">
-                        <div class="card">
+                    <div class="col-sm-6 col-md-4 col-lg-2">
+                        <div class="card account-stat-card">
                             <div class="card-main">
                                 <div class="card-inner text-center">
                                     <p>订单总数</p>
-                                    <h2>{$totalCount}</h2>
+                                    <h2 class="account-stat-value">{$totalCount}</h2>
                                 </div>
                             </div>
                         </div>
                     </div>
-                    <div class="col-sm-6 col-md-3">
-                        <div class="card">
+                    <div class="col-sm-6 col-md-4 col-lg-2">
+                        <div class="card account-stat-card">
                             <div class="card-main">
                                 <div class="card-inner text-center">
-                                    <p>{$priceLabel}</p>
-                                    <h2>{$totalPrice}</h2>
+                                    <p>订单金额</p>
+                                    <h2 class="account-stat-value">{$orderTotal}</h2>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-sm-6 col-md-4 col-lg-2">
+                        <div class="card account-stat-card">
+                            <div class="card-main">
+                                <div class="card-inner text-center">
+                                    <p>实际支付</p>
+                                    <h2 class="account-stat-value">{$paidTotal}</h2>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-sm-6 col-md-4 col-lg-2">
+                        <div class="card account-stat-card">
+                            <div class="card-main">
+                                <div class="card-inner text-center">
+                                    <p>折扣金额</p>
+                                    <h2 class="account-stat-value">{$discountTotal}</h2>
                                 </div>
                             </div>
                         </div>

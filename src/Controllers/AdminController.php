@@ -35,23 +35,35 @@ class AdminController extends UserController
     public function accountStats($request, $response, $args)
     {
         $queryParams = $request->getQueryParams();
-        $salesmanId = isset($queryParams['salesman_id']) ? (int)$queryParams['salesman_id'] : 0;
         [$startDate, $endDate, $startTime, $endTime] = $this->parseAccountStatsRange($queryParams);
 
-        $salesmen = User::where('is_salesman', '=', 1)->orderBy('id')->get();
-
-        // 允许管理员查看自己账号下的统计信息，无需先将账号设为代理
+        $isAdmin = $this->user->isAdmin();
         $selfId = (int)$this->user->id;
-        $isSelf = $selfId > 0 && $salesmanId === $selfId;
 
+        $salesmen = [];
+        $salesmanId = 0;
+        $isSelf = false;
         $selectedSalesman = null;
-        if ($isSelf) {
+
+        if (!$isAdmin) {
+            // 代理只能查看自己名下的统计信息
+            $salesmanId = $selfId;
+            $isSelf = true;
             $selectedSalesman = $this->user;
         } else {
-            foreach ($salesmen as $salesman) {
-                if ((int)$salesman->id === $salesmanId) {
-                    $selectedSalesman = $salesman;
-                    break;
+            $salesmanId = isset($queryParams['salesman_id']) ? (int)$queryParams['salesman_id'] : 0;
+            $salesmen = User::where('is_salesman', '=', 1)->orderBy('id')->get();
+
+            // 允许管理员查看自己账号下的统计信息，无需先将账号设为代理
+            $isSelf = $selfId > 0 && $salesmanId === $selfId;
+            if ($isSelf) {
+                $selectedSalesman = $this->user;
+            } else {
+                foreach ($salesmen as $salesman) {
+                    if ((int)$salesman->id === $salesmanId) {
+                        $selectedSalesman = $salesman;
+                        break;
+                    }
                 }
             }
         }
@@ -60,8 +72,7 @@ class AdminController extends UserController
         $table_config = [];
 
         if ($selectedSalesman != null) {
-            // 查看自己时按订单金额统计实际支付，代理视角仍按代理实际支付金额统计
-            $stats = $this->buildAccountStatsData($salesmanId, $startTime, $endTime, $isSelf);
+            $stats = $this->buildAccountStatsData($salesmanId, $startTime, $endTime);
 
             $table_config['total_column'] = [
                 'datetime' => '购买时间',
@@ -71,14 +82,19 @@ class AdminController extends UserController
                 'email' => '邮箱',
                 'shop_name' => '套餐',
                 'price' => '订单金额',
-                'salesman_price' => $isSelf ? '实付金额' : '代理支付',
-                'source' => '来源',
             ];
+            if ($isSelf) {
+                $table_config['total_column']['paid'] = '实付金额';
+            } else {
+                $table_config['total_column']['salesman_price'] = '代理支付';
+            }
+            $table_config['total_column']['source'] = '来源';
+
             $table_config['default_show_column'] = [
                 'datetime', 'type', 'user_id', 'user_name', 'shop_name', 'price', 'source'
             ];
 
-            $ajaxParams = ['salesman_id' => $salesmanId];
+            $ajaxParams = $salesmanId > 0 ? ['salesman_id' => $salesmanId] : [];
             if ($startDate !== '') {
                 $ajaxParams['start_date'] = $startDate;
             }
@@ -98,8 +114,9 @@ class AdminController extends UserController
             ->assign('newCount', $stats['newCount'])
             ->assign('renewCount', $stats['renewCount'])
             ->assign('totalCount', $stats['newCount'] + $stats['renewCount'])
-            ->assign('totalPrice', number_format($stats['totalPrice'], 2, '.', ''))
-            ->assign('priceLabel', $isSelf ? '订单总额' : '代理实际支付')
+            ->assign('orderTotal', number_format($stats['orderTotal'], 2, '.', ''))
+            ->assign('paidTotal', number_format($stats['paidTotal'], 2, '.', ''))
+            ->assign('discountTotal', number_format($stats['discountTotal'], 2, '.', ''))
             ->assign('salesmanBalance', $selectedSalesman != null
                 ? number_format((float)$selectedSalesman->money, 2, '.', '')
                 : '0.00')
@@ -113,16 +130,22 @@ class AdminController extends UserController
     {
         $queryParams = $request->getQueryParams();
         $salesmanId = isset($queryParams['salesman_id']) ? (int)$queryParams['salesman_id'] : 0;
+        if (!$this->user->isAdmin()) {
+            // 代理只能查询自己名下的明细
+            $salesmanId = (int)$this->user->id;
+        }
         [, , $startTime, $endTime] = $this->parseAccountStatsRange($queryParams);
 
         $details = [];
         if ($salesmanId > 0 && $salesmanId === (int)$this->user->id) {
-            // 管理员查看自己账号的统计
+            // 查看自己账号的统计（管理员查看自己或代理查看自己）
             $salesman = $this->user;
-        } else {
+        } elseif ($this->user->isAdmin()) {
             $salesman = User::where('id', '=', $salesmanId)
                 ->where('is_salesman', '=', 1)
                 ->first();
+        } else {
+            $salesman = null;
         }
         if ($salesman != null) {
             $details = $this->buildAccountStatsData($salesmanId, $startTime, $endTime)['details'];
@@ -177,6 +200,10 @@ class AdminController extends UserController
                 case 'salesman_price':
                     $left = $a['salesman_price_raw'];
                     $right = $b['salesman_price_raw'];
+                    break;
+                case 'paid':
+                    $left = $a['paid_raw'];
+                    $right = $b['paid_raw'];
                     break;
                 case 'type':
                     $left = $a['type'];
@@ -297,14 +324,16 @@ class AdminController extends UserController
         return [
             'newCount' => 0,
             'renewCount' => 0,
-            'totalPrice' => 0.0,
+            'orderTotal' => 0.0,
+            'paidTotal' => 0.0,
+            'discountTotal' => 0.0,
             'newShopStats' => [],
             'renewShopStats' => [],
             'details' => [],
         ];
     }
 
-    private function buildAccountStatsData(int $salesmanId, ?int $startTime, ?int $endTime, bool $useOrderPrice = false): array
+    private function buildAccountStatsData(int $salesmanId, ?int $startTime, ?int $endTime): array
     {
         $result = $this->emptyAccountStatsData();
 
@@ -341,13 +370,10 @@ class AdminController extends UserController
             $buyer = $buyers->get($bought->userid);
             $shopId = (int)$bought->shopid;
             $price = (float)$bought->price;
-            // 消费金额按代理实际支付的价格统计，未记录代理价格的订单（管理员代开/其他）视为 0；
-            // 查看自己账号时按订单金额统计
-            if ($useOrderPrice) {
-                $result['totalPrice'] += $price;
-            } else {
-                $result['totalPrice'] += $bought->salesman_price !== null ? (float)$bought->salesman_price : 0;
-            }
+            // 订单金额按原价统计；实际支付按每笔实付统计（代理代开取代理实付价，用户自购取订单金额）
+            $paid = $bought->salesman_price !== null ? (float)$bought->salesman_price : $price;
+            $result['orderTotal'] += $price;
+            $result['paidTotal'] += $paid;
 
             if ($isNew) {
                 ++$result['newCount'];
@@ -377,9 +403,13 @@ class AdminController extends UserController
                     ? '-'
                     : number_format((float)$bought->salesman_price, 2, '.', ''),
                 'salesman_price_raw' => $bought->salesman_price === null ? -1 : (float)$bought->salesman_price,
+                'paid' => number_format($paid, 2, '.', ''),
+                'paid_raw' => $paid,
                 'source' => $bought->salesman_price === null ? '管理员代开/其他' : '代理支付',
             ];
         }
+
+        $result['discountTotal'] = round($result['orderTotal'] - $result['paidTotal'], 2);
 
         $result['newShopStats'] = array_values($result['newShopStats']);
         $result['renewShopStats'] = array_values($result['renewShopStats']);

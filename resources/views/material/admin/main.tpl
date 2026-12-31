@@ -89,7 +89,6 @@
                         <a class="waves-attach" data-toggle="collapse" href="#ui_menu_me">我的</a>
                         <ul class="menu-collapse collapse in" id="ui_menu_me">
                             <li><a href="/admin"><i class="icon icon-lg">business_center</i>&nbsp;系统概览</a></li>
-                            <li><a href="/admin/account_stats"><i class="icon icon-lg">assessment</i>&nbsp;账号统计</a></li>
                             <li><a href="/admin/announcement"><i class="icon icon-lg">announcement</i>&nbsp;公告管理</a>
                             </li>
                             <li><a href="/admin/ticket"><i class="icon icon-lg">question_answer</i>&nbsp;工单管理</a>
@@ -114,6 +113,7 @@
                     <a class="waves-attach" data-toggle="collapse" href="#ui_menu_user">用户</a>
                     <ul class="menu-collapse collapse in" id="ui_menu_user">
                         <li><a href="/admin/user"><i class="icon icon-lg">supervisor_account</i>&nbsp;用户列表</a></li>
+                        <li><a href="/admin/account_stats"><i class="icon icon-lg">assessment</i>&nbsp;账号统计</a></li>
                         {if $user->isAdmin()}
 {*                            <li><a href="/admin/relay"><i class="icon icon-lg">compare_arrows</i>&nbsp;中转规则</a></li>*}
                             <li><a href="/admin/invite"><i class="icon icon-lg">loyalty</i>&nbsp;邀请与返利</a></li>
